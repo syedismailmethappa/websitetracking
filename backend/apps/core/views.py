@@ -355,6 +355,7 @@ class MonitorViewSet(viewsets.ModelViewSet):
 
 
 class IncidentViewSet(viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = IncidentSerializer
     permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
 
