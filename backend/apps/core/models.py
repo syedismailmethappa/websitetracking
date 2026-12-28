@@ -553,6 +553,6 @@ class ReportRun(models.Model):
     class Meta:
         db_table = "pw_report_runs"
         indexes = [
-            models.Index(fields=["workspace", "-created_at"]),
-            models.Index(fields=["report_type", "status"]),
+            models.Index(fields=["workspace", "-created_at"], name="pw_report_r_workspa_idx"),
+            models.Index(fields=["report_type", "status"], name="pw_report_r_report__idx"),
         ]
