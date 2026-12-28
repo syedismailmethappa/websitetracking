@@ -293,9 +293,34 @@ class NotificationChannelSerializer(serializers.ModelSerializer):
 
 
 class NotificationSerializer(serializers.ModelSerializer):
+    monitorName = serializers.CharField(source="monitor.name", read_only=True, default=None)
+
     class Meta:
         model = Notification
-        fields = ["id", "monitor", "notification_type", "channel", "title", "message", "is_read", "delivered", "created_at"]
+        fields = [
+            "id",
+            "monitor",
+            "monitorName",
+            "notification_type",
+            "channel",
+            "title",
+            "message",
+            "is_read",
+            "delivery_status",
+            "delivered",
+            "delivery_error",
+            "attempts",
+            "last_attempt_at",
+            "delivered_at",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["message"] = redact_secrets(data.get("message") or "")
+        data["delivery_error"] = redact_secrets(data.get("delivery_error") or "")
+        return data
 
 
 class StatusPageComponentSerializer(serializers.ModelSerializer):

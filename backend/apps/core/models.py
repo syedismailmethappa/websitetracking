@@ -270,9 +270,11 @@ class NotificationChannel(models.Model):
     target_encrypted = models.TextField(blank=True, default="")
     last_tested_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "pw_notification_channels"
+        unique_together = (("workspace", "channel_type"),)
 
 
 class Notification(models.Model):
@@ -280,8 +282,14 @@ class Notification(models.Model):
         DOWNTIME = "downtime", "Downtime"
         RECOVERY = "recovery", "Recovery"
         SSL_EXPIRY = "ssl_expiry", "SSL Expiry"
+        DOMAIN_EXPIRY = "domain_expiry", "Domain Expiry"
         SLOW_RESPONSE = "slow_response", "Slow Response"
         SUMMARY = "summary", "Summary"
+
+    class DeliveryStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="notifications")
@@ -291,13 +299,28 @@ class Notification(models.Model):
     title = models.CharField(max_length=180)
     message = models.TextField()
     dedupe_key = models.CharField(max_length=180, blank=True, default="", db_index=True)
+    idempotency_key = models.CharField(max_length=200, null=True, blank=True, unique=True)
     is_read = models.BooleanField(default=False)
+    delivery_status = models.CharField(
+        max_length=16,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.PENDING,
+        db_index=True,
+    )
     delivered = models.BooleanField(default=False)
     delivery_error = models.TextField(blank=True, default="")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_attempt_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    external_message_id = models.CharField(max_length=120, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
         db_table = "pw_notifications"
+        indexes = [
+            models.Index(fields=["workspace", "-created_at"]),
+            models.Index(fields=["workspace", "delivery_status"]),
+        ]
 
 
 class SSLCertificate(models.Model):
@@ -316,6 +339,23 @@ class SSLCertificate(models.Model):
 
     class Meta:
         db_table = "pw_ssl_certificates"
+
+
+class DomainExpiryRecord(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="domain_expiry_records")
+    monitor = models.ForeignKey(Monitor, on_delete=models.SET_NULL, null=True, blank=True, related_name="domain_expiry_records")
+    domain = models.CharField(max_length=255, db_index=True)
+    registrar = models.CharField(max_length=255, blank=True, default="")
+    expiry_date = models.DateTimeField(null=True, blank=True)
+    days_remaining = models.IntegerField(null=True, blank=True)
+    alert_threshold_triggered = models.PositiveSmallIntegerField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default="")
+    last_checked_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "pw_domain_expiry_records"
+        unique_together = (("workspace", "domain"),)
 
 
 class DNSRecord(models.Model):

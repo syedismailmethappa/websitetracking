@@ -1,6 +1,6 @@
 import type { BackendHealth } from '../types';
 
-const configuredOrigin = (import.meta.env.VITE_API_ORIGIN as string | undefined)?.trim() || '';
+const configuredOrigin = (import.meta.env?.VITE_API_ORIGIN as string | undefined)?.trim() || '';
 
 export const API_ORIGIN = configuredOrigin.replace(/\/+$/, '');
 export const IS_API_CONFIGURED = API_ORIGIN.length > 0;

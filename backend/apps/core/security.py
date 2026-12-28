@@ -21,6 +21,7 @@ CLOUD_METADATA_HOSTS = {
 SECRET_PATTERNS = [
     re.compile(r'("?(?:authorization|token|api[_-]?key|secret|password|cookie|x-api-key)"?\s*:\s*")([^"]+)(")', re.IGNORECASE),
     re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
+    re.compile(r"(bot)\d+:[A-Za-z0-9_-]{10,}", re.IGNORECASE),
 ]
 
 
@@ -126,16 +127,56 @@ def sanitize_headers(headers: dict | None) -> dict[str, str]:
     return safe
 
 
-def redact_secrets(text: str) -> str:
+def redact_secrets(text: str, extra_secrets: list[str] | None = None) -> str:
     if not text:
         return ""
-    output = text
+    output = str(text)
     for pattern in SECRET_PATTERNS:
         if pattern.groups == 3:
             output = pattern.sub(r"\1[REDACTED]\3", output)
         else:
             output = pattern.sub(r"\1[REDACTED]", output)
+
+    tg_token = (getattr(settings, "TELEGRAM_BOT_TOKEN", "") or "").strip()
+    if tg_token:
+        output = output.replace(tg_token, "[REDACTED]")
+    tg_chat = (getattr(settings, "TELEGRAM_DEFAULT_CHAT_ID", "") or "").strip()
+    if tg_chat:
+        output = output.replace(tg_chat, "[REDACTED_CHAT_ID]")
+    for sec in extra_secrets or ():
+        if sec and len(sec) >= 4:
+            output = output.replace(str(sec), "[REDACTED]")
     return output
+
+
+def sanitize_telegram_error(
+    status_code: int | None = None,
+    description: str = "",
+    exc: Exception | None = None,
+    chat_id: str | None = None,
+) -> str:
+    """Returns a concise, safe error message guaranteed free of bot tokens and chat IDs."""
+    extras = [chat_id] if chat_id else []
+    if status_code == 401:
+        return "Telegram API rejected credentials (HTTP 401). Verify TELEGRAM_BOT_TOKEN on the server."
+    if status_code == 403:
+        return "Telegram API denied delivery (HTTP 403). Ensure the bot can message the target chat."
+    if status_code == 404:
+        return "Telegram API endpoint rejected the bot configuration (HTTP 404)."
+    if status_code == 429:
+        return "Telegram API rate limit reached (HTTP 429). Retry shortly."
+    if description:
+        cleaned = redact_secrets(str(description), extra_secrets=extras).strip()
+        prefix = f"Telegram API error (HTTP {status_code}): " if status_code else "Telegram API error: "
+        return f"{prefix}{cleaned}"[:240]
+    if status_code is not None:
+        return f"Telegram API returned unexpected status HTTP {status_code}."
+    if exc is not None:
+        exc_name = type(exc).__name__
+        if "timeout" in exc_name.lower():
+            return "Telegram API request timed out."
+        return f"Unable to reach Telegram API ({exc_name})."
+    return "Telegram delivery failed."
 
 
 def _get_fernet() -> Fernet:

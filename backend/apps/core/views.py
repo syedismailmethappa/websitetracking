@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.contrib.auth import authenticate
@@ -25,19 +26,27 @@ from .models import (
     AuditLog,
     DNSHistory,
     DNSRecord,
+    DomainExpiryRecord,
     Incident,
     IncidentUpdate,
     Monitor,
     MonitorCheck,
     MonitoringJob,
     Notification,
+    NotificationChannel,
     SSLCertificate,
     StatusPage,
     User,
     Workspace,
     WorkspaceMember,
 )
-from .permissions import HasWorkerServiceToken, IsWorkspaceMember, IsWorkspaceWriter
+from .permissions import (
+    HasWorkerServiceToken,
+    IsWorkspaceAdminOrOwner,
+    IsWorkspaceMember,
+    IsWorkspaceWriter,
+)
+from .security import encrypt_secret, redact_secrets
 from .serializers import (
     AuditLogSerializer,
     DNSHistorySerializer,
@@ -53,7 +62,13 @@ from .serializers import (
 )
 from .services import (
     calculate_uptime_and_coverage,
+    check_domain_expiry,
+    dispatch_notification,
     execute_monitor_check,
+    get_workspace_notification_channels_status,
+    inspect_ssl_certificate,
+    resolve_telegram_recipient,
+    send_test_notification,
     troubleshoot_with_gemini,
     update_monitor_state_and_incidents,
 )
@@ -131,8 +146,13 @@ def health_check(request):
             "version": "1.0.0",
             "database": db_status,
             "gemini_configured": bool(settings.GEMINI_API_KEY),
-            "gmail_configured": bool(settings.GMAIL_CLIENT_ID and settings.GMAIL_REFRESH_TOKEN),
-            "telegram_configured": bool(settings.TELEGRAM_BOT_TOKEN),
+            "gmail_configured": bool(
+                settings.GMAIL_CLIENT_ID
+                and settings.GMAIL_CLIENT_SECRET
+                and settings.GMAIL_REFRESH_TOKEN
+                and settings.GMAIL_SENDER_EMAIL
+            ),
+            "telegram_configured": bool(settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_DEFAULT_CHAT_ID),
         }
     )
 
@@ -338,16 +358,241 @@ class IncidentViewSet(viewsets.ModelViewSet):
         return qs.prefetch_related("updates").select_related("monitor").order_by("-started_at")
 
 
-class NotificationViewSet(viewsets.ModelViewSet):
+class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = NotificationSerializer
     permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember]
 
     def get_queryset(self):
         ws = _get_active_workspace(self.request)
-        qs = Notification.objects.filter(workspace__members__user=self.request.user)
+        qs = Notification.objects.filter(workspace__members__user=self.request.user).select_related("monitor")
         if ws:
             qs = qs.filter(workspace=ws)
+
+        channel = self.request.query_params.get("channel")
+        if channel in {c for c, _ in NotificationChannel.ChannelType.choices}:
+            qs = qs.filter(channel=channel)
+
+        delivery_status = self.request.query_params.get("delivery_status")
+        if delivery_status in {s for s, _ in Notification.DeliveryStatus.choices}:
+            qs = qs.filter(delivery_status=delivery_status)
+
+        ntype = self.request.query_params.get("notification_type")
+        if ntype in {t for t, _ in Notification.Type.choices}:
+            qs = qs.filter(notification_type=ntype)
+
         return qs.order_by("-created_at")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())[:100]
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["post"], url_path="mark-all-read")
+    def mark_all_read(self, request):
+        ws = _get_active_workspace(request)
+        if not ws:
+            return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+        updated = Notification.objects.filter(workspace=ws, is_read=False).update(is_read=True)
+        return Response({"updated": updated}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="mark-read")
+    def mark_read(self, request, pk=None):
+        notif = self.get_object()
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+        return Response(NotificationSerializer(notif).data, status=status.HTTP_200_OK)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="retry",
+        permission_classes=[permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner],
+        throttle_classes=[UserRateThrottle, ScopedRateThrottle],
+        throttle_scope="notification_test",
+    )
+    def retry(self, request, pk=None):
+        ws = _get_active_workspace(request)
+        if not ws:
+            return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+        membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can retry notification deliveries.")
+
+        notif = Notification.objects.filter(id=pk, workspace=ws).select_related("workspace", "monitor").first()
+        if not notif:
+            return Response({"detail": "Notification not found."}, status=status.HTTP_404_NOT_FOUND)
+        if notif.channel == NotificationChannel.ChannelType.IN_APP:
+            return Response({"detail": "In-app notifications do not require retry."}, status=status.HTTP_400_BAD_REQUEST)
+        if notif.delivery_status == Notification.DeliveryStatus.SENT:
+            return Response(NotificationSerializer(notif).data, status=status.HTTP_200_OK)
+
+        dispatch_notification(notif)
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=request.user.email,
+            action="notification.retried",
+            target=f"{notif.channel}:{notif.delivery_status}",
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        http_code = status.HTTP_200_OK if notif.delivery_status == Notification.DeliveryStatus.SENT else status.HTTP_502_BAD_GATEWAY
+        return Response(NotificationSerializer(notif).data, status=http_code)
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+def notifications_status_view(request):
+    """Returns real server-side notification provider status for the active workspace (no secrets exposed)."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    can_manage = bool(membership and membership.role in IsWorkspaceAdminOrOwner.ALLOWED_ROLES)
+    channels = get_workspace_notification_channels_status(ws, can_send_test=can_manage)
+    return Response(
+        {
+            "workspace_id": str(ws.id),
+            "role": membership.role if membership else "viewer",
+            "can_manage_channels": can_manage,
+            "channels": channels,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner])
+@throttle_classes([UserRateThrottle, ScopedRateThrottle])
+def notification_test_view(request):
+    """
+    Sends a real test notification for the active workspace (Owner/Admin only)
+    and persists exact confirmed delivery status (Pending -> Sent / Failed).
+    """
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+        raise PermissionDenied("Only workspace Owners and Admins can send test notifications.")
+
+    channel_type = str(request.data.get("channel", NotificationChannel.ChannelType.TELEGRAM)).strip().lower()
+    valid_channels = {c for c, _ in NotificationChannel.ChannelType.choices}
+    if channel_type not in valid_channels:
+        return Response({"detail": "Invalid notification channel."}, status=status.HTTP_400_BAD_REQUEST)
+
+    if channel_type == NotificationChannel.ChannelType.TELEGRAM:
+        chat_id, _source, reason = resolve_telegram_recipient(ws)
+        if not chat_id:
+            return Response(
+                {
+                    "detail": reason,
+                    "channel": channel_type,
+                    "delivery_status": Notification.DeliveryStatus.FAILED,
+                    "delivered": False,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    if channel_type == NotificationChannel.ChannelType.EMAIL:
+        gmail_ok = bool(
+            settings.GMAIL_CLIENT_ID
+            and settings.GMAIL_CLIENT_SECRET
+            and settings.GMAIL_REFRESH_TOKEN
+            and settings.GMAIL_SENDER_EMAIL
+        )
+        if not gmail_ok:
+            return Response(
+                {
+                    "detail": "Gmail API environment variables are not configured on the Django server.",
+                    "channel": channel_type,
+                    "delivery_status": Notification.DeliveryStatus.FAILED,
+                    "delivered": False,
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+    notif = send_test_notification(ws, channel_type, request.user.email)
+    AuditLog.objects.create(
+        workspace=ws,
+        actor_email=request.user.email,
+        action="notification.test_sent",
+        target=f"{channel_type}:{notif.delivery_status}",
+        ip_address=request.META.get("REMOTE_ADDR"),
+    )
+
+    payload = NotificationSerializer(notif).data
+    if notif.delivery_status == Notification.DeliveryStatus.SENT:
+        return Response(payload, status=status.HTTP_200_OK)
+
+    return Response(
+        {
+            **payload,
+            "detail": redact_secrets(notif.delivery_error or "Notification delivery failed."),
+        },
+        status=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+notification_test_view.throttle_scope = "notification_test"
+
+
+@api_view(["PATCH"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner])
+def notification_channel_update_view(request, channel_type: str):
+    """Owner/Admin endpoint to configure workspace channel preferences and optional encrypted Telegram chat ID."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+        raise PermissionDenied("Only workspace Owners and Admins can update notification settings.")
+
+    ctype = channel_type.strip().lower()
+    valid_channels = {c for c, _ in NotificationChannel.ChannelType.choices}
+    if ctype not in valid_channels:
+        return Response({"detail": "Invalid notification channel."}, status=status.HTTP_400_BAD_REQUEST)
+
+    defaults = {
+        "name": {
+            NotificationChannel.ChannelType.IN_APP: "In-App Notification Center",
+            NotificationChannel.ChannelType.TELEGRAM: "Telegram Bot Alerts",
+            NotificationChannel.ChannelType.EMAIL: "Gmail API (OAuth2 Refresh Token)",
+        }[ctype],
+    }
+    ch, _ = NotificationChannel.objects.get_or_create(workspace=ws, channel_type=ctype, defaults=defaults)
+
+    if "enabled" in request.data:
+        ch.enabled = bool(request.data["enabled"])
+    if "cooldown_minutes" in request.data:
+        try:
+            cd = int(request.data["cooldown_minutes"])
+        except (TypeError, ValueError):
+            return Response({"detail": "cooldown_minutes must be an integer."}, status=status.HTTP_400_BAD_REQUEST)
+        if cd < 1 or cd > 1440:
+            return Response({"detail": "cooldown_minutes must be between 1 and 1440."}, status=status.HTTP_400_BAD_REQUEST)
+        ch.cooldown_minutes = cd
+    if ctype == NotificationChannel.ChannelType.TELEGRAM and "chat_id" in request.data:
+        raw_chat = str(request.data.get("chat_id") or "").strip()
+        if raw_chat == "":
+            ch.target_encrypted = ""
+        else:
+            ch.target_encrypted = encrypt_secret(raw_chat[:64])
+
+    ch.save()
+    AuditLog.objects.create(
+        workspace=ws,
+        actor_email=request.user.email,
+        action="notification.channel_updated",
+        target=f"{ctype}:enabled={ch.enabled}:cooldown={ch.cooldown_minutes}",
+        ip_address=request.META.get("REMOTE_ADDR"),
+    )
+    channels = get_workspace_notification_channels_status(ws, can_send_test=True)
+    updated = next((item for item in channels if item["channel_type"] == ctype), None)
+    return Response(updated, status=status.HTTP_200_OK)
 
 
 class StatusPageViewSet(viewsets.ModelViewSet):
@@ -497,14 +742,45 @@ def automation_execute_job(request):
         return Response({"detail": "Already completed (idempotent)."})
 
     try:
+        before_count = Notification.objects.filter(workspace=job.monitor.workspace).count()
         check = execute_monitor_check(job.monitor)
+
+        # Opportunistically run SSL & domain expiry checks once every 24h on scheduled runs
+        now = timezone.now()
+        stale_cutoff = now - timedelta(hours=24)
+        parsed = urlparse(job.monitor.url)
+        if parsed.scheme.lower() == "https" and parsed.hostname:
+            ssl_rec = SSLCertificate.objects.filter(monitor=job.monitor).first()
+            if not ssl_rec or ssl_rec.last_scanned_at < stale_cutoff:
+                try:
+                    inspect_ssl_certificate(job.monitor)
+                except Exception:
+                    pass
+        if parsed.hostname:
+            dom_rec = DomainExpiryRecord.objects.filter(
+                workspace=job.monitor.workspace, domain=parsed.hostname.lower()
+            ).first()
+            if not dom_rec or dom_rec.last_checked_at < stale_cutoff:
+                try:
+                    check_domain_expiry(job.monitor.workspace, parsed.hostname, monitor=job.monitor)
+                except Exception:
+                    pass
+
+        after_count = Notification.objects.filter(workspace=job.monitor.workspace).count()
         job.status = MonitoringJob.JobStatus.COMPLETED
-        job.completed_at = timezone.now()
+        job.completed_at = now
         job.save(update_fields=["status", "completed_at"])
-        return Response({"job_id": str(job.id), "status": check.status, "http_status": check.http_status})
+        return Response(
+            {
+                "job_id": str(job.id),
+                "status": check.status,
+                "http_status": check.http_status,
+                "notifications_emitted": max(0, after_count - before_count),
+            }
+        )
     except Exception as exc:
         job.status = MonitoringJob.JobStatus.FAILED
-        job.last_error = str(exc)[:300]
+        job.last_error = redact_secrets(str(exc))[:300]
         job.save(update_fields=["status", "last_error"])
         return Response({"detail": "Job execution failed."}, status=500)
 

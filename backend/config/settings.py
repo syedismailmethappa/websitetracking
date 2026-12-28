@@ -157,6 +157,7 @@ REST_FRAMEWORK = {
         "ai": "10/minute",
         "monitor_create": "15/hour",
         "run_check": "20/minute",
+        "notification_test": "10/minute",
     },
 }
 
@@ -193,5 +194,6 @@ GMAIL_CLIENT_ID = os.getenv("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = os.getenv("GMAIL_CLIENT_SECRET", "")
 GMAIL_REFRESH_TOKEN = os.getenv("GMAIL_REFRESH_TOKEN", "")
 GMAIL_SENDER_EMAIL = os.getenv("GMAIL_SENDER_EMAIL", "")
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_DEFAULT_CHAT_ID = os.getenv("TELEGRAM_DEFAULT_CHAT_ID", "")
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_DEFAULT_CHAT_ID = os.getenv("TELEGRAM_DEFAULT_CHAT_ID", "").strip()
+TELEGRAM_DEFAULT_WORKSPACE_ID = os.getenv("TELEGRAM_DEFAULT_WORKSPACE_ID", "").strip()

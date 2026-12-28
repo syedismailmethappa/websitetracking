@@ -7,15 +7,15 @@ export function IntegrationsPage() {
   const items = [
     {
       name: 'Gmail API (OAuth2 Refresh Token)',
-      envVars: 'GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN',
-      desc: 'Sends downtime, recovery, SSL expiry, and summary emails strictly from the Django backend.',
+      envVars: 'GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_SENDER_EMAIL',
+      desc: 'Sends downtime, recovery, SSL expiry, domain expiry, and summary emails strictly from the Django backend.',
       configured: Boolean(health.gmailConfigured),
       icon: Mail,
     },
     {
       name: 'Telegram Bot API',
-      envVars: 'TELEGRAM_BOT_TOKEN',
-      desc: 'Delivers incident notifications to engineering Telegram groups with automatic cooldowns.',
+      envVars: 'TELEGRAM_BOT_TOKEN, TELEGRAM_DEFAULT_CHAT_ID (optional: TELEGRAM_DEFAULT_WORKSPACE_ID)',
+      desc: 'Delivers workspace-isolated incident alerts to Telegram chats with cooldowns and delivery confirmation.',
       configured: Boolean(health.telegramConfigured),
       icon: Send,
     },

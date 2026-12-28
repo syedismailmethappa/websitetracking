@@ -38,3 +38,5 @@ services:
         sync: false
       - key: TELEGRAM_DEFAULT_CHAT_ID
         sync: false
+      - key: TELEGRAM_DEFAULT_WORKSPACE_ID
+        sync: false

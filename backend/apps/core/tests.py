@@ -462,3 +462,424 @@ class JWTAuthenticationFlowTests(TestCase):
         self.assertIn(ScopedRateThrottle, run_check_throttles)
         self.assertEqual(MonitorViewSet.run_check.kwargs.get("throttle_scope"), "run_check")
 
+
+class TelegramNotificationSystemTests(TestCase):
+    FAKE_TOKEN = "999888777:AAFakeTestTokenDoNotUseInProd12345"
+    FAKE_CHAT_ID = "-1009998887776"
+
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_user(
+            email="tg-owner@example.com",
+            password="StrongPassword123!",
+            full_name="Owner User",
+        )
+        self.admin = User.objects.create_user(
+            email="tg-admin@example.com",
+            password="StrongPassword123!",
+            full_name="Admin User",
+        )
+        self.member = User.objects.create_user(
+            email="tg-member@example.com",
+            password="StrongPassword123!",
+            full_name="Member User",
+        )
+        self.viewer = User.objects.create_user(
+            email="tg-viewer@example.com",
+            password="StrongPassword123!",
+            full_name="Viewer User",
+        )
+
+        self.ws_a = Workspace.objects.create(name="Workspace Alpha", slug="ws-alpha", monitor_limit=10)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.owner, role=WorkspaceMember.Role.OWNER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.admin, role=WorkspaceMember.Role.ADMIN)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.member, role=WorkspaceMember.Role.MEMBER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.viewer, role=WorkspaceMember.Role.VIEWER)
+
+        self.monitor = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Alpha API",
+            url="https://example.com/health",
+            monitor_type=Monitor.Type.API,
+            retry_threshold=1,
+            recovery_threshold=1,
+            response_threshold_ms=500,
+        )
+
+    def _mock_tg_response(self, status_code=200, ok=True, message_id=42, description=""):
+        from unittest.mock import MagicMock
+
+        resp = MagicMock()
+        resp.status_code = status_code
+        payload = {"ok": ok}
+        if ok:
+            payload["result"] = {"message_id": message_id}
+        else:
+            payload["description"] = description or "Bad Request"
+        resp.json.return_value = payload
+        return resp
+
+    def test_status_reports_real_config_and_never_exposes_secrets(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.owner)
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID="",
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            health = self.client.get("/api/health/")
+            self.assertEqual(health.status_code, 200)
+            self.assertFalse(health.json()["telegram_configured"])
+            self.assertNotIn(self.FAKE_TOKEN, str(health.json()))
+
+            st = self.client.get("/api/v1/notifications/status/", HTTP_X_WORKSPACE_ID=str(self.ws_a.id))
+            self.assertEqual(st.status_code, 200)
+            tg = next(c for c in st.json()["channels"] if c["channel_type"] == "telegram")
+            self.assertFalse(tg["configured"])
+            self.assertNotIn(self.FAKE_TOKEN, str(st.json()))
+
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            health = self.client.get("/api/health/")
+            self.assertTrue(health.json()["telegram_configured"])
+            st = self.client.get("/api/v1/notifications/status/", HTTP_X_WORKSPACE_ID=str(self.ws_a.id))
+            raw = str(st.json())
+            self.assertNotIn(self.FAKE_TOKEN, raw)
+            self.assertNotIn(self.FAKE_CHAT_ID, raw)
+            tg = next(c for c in st.json()["channels"] if c["channel_type"] == "telegram")
+            self.assertTrue(tg["configured"])
+            self.assertEqual(tg["source"], "server_default")
+
+    def test_test_endpoint_sends_telegram_message_and_records_sent_state(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.owner)
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 999)) as mock_post:
+                res = self.client.post(
+                    "/api/v1/notifications/test/",
+                    {"channel": "telegram"},
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                    format="json",
+                )
+            self.assertEqual(res.status_code, 200)
+            mock_post.assert_called_once()
+            body = res.json()
+            self.assertEqual(body["delivery_status"], "sent")
+            self.assertTrue(body["delivered"])
+            self.assertEqual(body["attempts"], 1)
+            self.assertNotIn(self.FAKE_TOKEN, str(body))
+            self.assertNotIn(self.FAKE_CHAT_ID, str(body))
+            self.assertTrue(
+                Notification.objects.filter(
+                    id=body["id"],
+                    workspace=self.ws_a,
+                    channel="telegram",
+                    delivery_status=Notification.DeliveryStatus.SENT,
+                    external_message_id="999",
+                ).exists()
+            )
+
+    def test_test_endpoint_records_failed_state_and_sanitizes_token_on_error(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.admin)
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            leaked_desc = f"Bad request for bot{self.FAKE_TOKEN} chat {self.FAKE_CHAT_ID}"
+            with patch(
+                "apps.core.services.httpx.post",
+                return_value=self._mock_tg_response(400, False, description=leaked_desc),
+            ):
+                res = self.client.post(
+                    "/api/v1/notifications/test/",
+                    {"channel": "telegram"},
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                    format="json",
+                )
+            self.assertEqual(res.status_code, 502)
+            body = res.json()
+            self.assertEqual(body["delivery_status"], "failed")
+            self.assertFalse(body["delivered"])
+            self.assertNotIn(self.FAKE_TOKEN, str(body))
+            self.assertNotIn(self.FAKE_CHAT_ID, str(body))
+
+    def test_test_endpoint_returns_503_when_unconfigured(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.owner)
+        with override_settings(TELEGRAM_BOT_TOKEN="", TELEGRAM_DEFAULT_CHAT_ID=""):
+            res = self.client.post(
+                "/api/v1/notifications/test/",
+                {"channel": "telegram"},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            )
+            self.assertEqual(res.status_code, 503)
+            self.assertFalse(res.json()["delivered"])
+
+    def test_rbac_blocks_member_and_viewer_from_test_and_retry(self):
+        from django.test import override_settings
+
+        notif = Notification.objects.create(
+            workspace=self.ws_a,
+            notification_type=Notification.Type.DOWNTIME,
+            channel="telegram",
+            title="Down",
+            message="HTTP 502",
+            delivery_status=Notification.DeliveryStatus.FAILED,
+            delivered=False,
+        )
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            for non_admin in (self.member, self.viewer):
+                self.client.force_authenticate(user=non_admin)
+                test_res = self.client.post(
+                    "/api/v1/notifications/test/",
+                    {"channel": "telegram"},
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                    format="json",
+                )
+                self.assertEqual(test_res.status_code, 403)
+
+                retry_res = self.client.post(
+                    f"/api/v1/notifications/{notif.id}/retry/",
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                )
+                self.assertEqual(retry_res.status_code, 403)
+
+            # Unauthenticated rejected with 401
+            self.client.force_authenticate(user=None)
+            self.assertEqual(self.client.post("/api/v1/notifications/test/", {"channel": "telegram"}).status_code, 401)
+
+    def test_default_telegram_recipient_does_not_leak_to_other_workspaces(self):
+        from django.test import override_settings
+
+        ws_b = Workspace.objects.create(name="Workspace Beta", slug="ws-beta", monitor_limit=10)
+        other_owner = User.objects.create_user(
+            email="beta-owner@example.com",
+            password="StrongPassword123!",
+            full_name="Beta Owner",
+        )
+        WorkspaceMember.objects.create(workspace=ws_b, user=other_owner, role=WorkspaceMember.Role.OWNER)
+        mon_b = Monitor.objects.create(
+            workspace=ws_b,
+            name="Beta API",
+            url="https://beta.example.com/health",
+            retry_threshold=1,
+        )
+
+        # With default pinned to ws_a, ws_b must NOT receive default Telegram alerts
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID=str(self.ws_a.id),
+        ):
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 111)) as mock_post:
+                emit_notification(
+                    monitor=mon_b,
+                    ntype=Notification.Type.DOWNTIME,
+                    title="Beta Down",
+                    message="HTTP 500",
+                    dedupe_key="down:beta-1",
+                    idempotent_once=True,
+                )
+                mock_post.assert_not_called()
+
+            self.client.force_authenticate(user=other_owner)
+            st_b = self.client.get("/api/v1/notifications/status/", HTTP_X_WORKSPACE_ID=str(ws_b.id))
+            tg_b = next(c for c in st_b.json()["channels"] if c["channel_type"] == "telegram")
+            self.assertFalse(tg_b["configured"])
+
+            # Configuring a workspace-specific encrypted chat ID routes ONLY ws_b events there
+            upd = self.client.patch(
+                "/api/v1/notifications/channels/telegram/",
+                {"chat_id": "-1002223334445", "enabled": True},
+                HTTP_X_WORKSPACE_ID=str(ws_b.id),
+                format="json",
+            )
+            self.assertEqual(upd.status_code, 200)
+            self.assertTrue(upd.json()["configured"])
+            self.assertEqual(upd.json()["source"], "workspace")
+            self.assertNotIn("-1002223334445", str(upd.json()))
+
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 222)) as mock_post:
+                emit_notification(
+                    monitor=mon_b,
+                    ntype=Notification.Type.DOWNTIME,
+                    title="Beta Down 2",
+                    message="HTTP 503",
+                    dedupe_key="down:beta-2",
+                    idempotent_once=True,
+                )
+                mock_post.assert_called_once()
+                sent_json = mock_post.call_args.kwargs["json"]
+                self.assertEqual(sent_json["chat_id"], "-1002223334445")
+
+    def test_automatic_telegram_alerts_for_all_five_event_types_with_dedup(self):
+        from django.test import override_settings
+        from apps.core.services import check_domain_expiry, inspect_ssl_certificate
+
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+        ):
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 501)) as mock_post:
+                # 1. Downtime (repeated checks on same open incident send only once)
+                for _ in range(2):
+                    chk = MonitorCheck.objects.create(
+                        monitor=self.monitor,
+                        workspace=self.ws_a,
+                        status=Monitor.Status.OFFLINE,
+                        http_status=502,
+                        error_classification="HTTP 502",
+                    )
+                    update_monitor_state_and_incidents(self.monitor, chk)
+
+                # 2. Recovery (sent once when incident resolves)
+                ok_chk = MonitorCheck.objects.create(
+                    monitor=self.monitor,
+                    workspace=self.ws_a,
+                    status=Monitor.Status.ONLINE,
+                    http_status=200,
+                    response_time_ms=120,
+                )
+                update_monitor_state_and_incidents(self.monitor, ok_chk)
+
+                # 3. Slow response
+                slow_chk = MonitorCheck.objects.create(
+                    monitor=self.monitor,
+                    workspace=self.ws_a,
+                    status=Monitor.Status.DEGRADED,
+                    http_status=200,
+                    response_time_ms=1800,
+                    error_classification="Slow response (1800ms > 500ms)",
+                )
+                update_monitor_state_and_incidents(self.monitor, slow_chk)
+
+                # 4. SSL expiry (threshold 7d)
+                exp_ssl = timezone.now() + timedelta(days=5)
+                cert_mock = {
+                    "issuer": ((("organizationName", "Let's Encrypt"),),),
+                    "notBefore": (timezone.now() - timedelta(days=30)).strftime("%b %d %H:%M:%S %Y GMT"),
+                    "notAfter": exp_ssl.strftime("%b %d %H:%M:%S %Y GMT"),
+                }
+                with patch("apps.core.services.validate_and_resolve_public_url", return_value=("https://example.com/health", ["93.184.216.34"])):
+                    with patch("apps.core.services.socket.create_connection") as mock_conn:
+                        mock_ssock = mock_conn.return_value.__enter__.return_value
+                        with patch("apps.core.services.ssl.create_default_context") as mock_ctx:
+                            mock_ctx.return_value.wrap_socket.return_value.__enter__.return_value.getpeercert.return_value = cert_mock
+                            inspect_ssl_certificate(self.monitor)
+                            # Repeated scan for same threshold deduplicates
+                            inspect_ssl_certificate(self.monitor)
+                            _ = mock_ssock
+
+                # 5. Domain expiry (threshold 14d)
+                dom_exp = timezone.now() + timedelta(days=10)
+                check_domain_expiry(self.ws_a, "example.com", monitor=self.monitor, expiry_date=dom_exp, registrar="ExampleReg")
+                check_domain_expiry(self.ws_a, "example.com", monitor=self.monitor, expiry_date=dom_exp, registrar="ExampleReg")
+
+                self.assertEqual(mock_post.call_count, 5)
+                sent_types = set(
+                    Notification.objects.filter(
+                        workspace=self.ws_a,
+                        channel="telegram",
+                        delivery_status=Notification.DeliveryStatus.SENT,
+                    ).values_list("notification_type", flat=True)
+                )
+                self.assertEqual(
+                    sent_types,
+                    {"downtime", "recovery", "slow_response", "ssl_expiry", "domain_expiry"},
+                )
+
+    def test_retry_and_mark_read_and_cloudflare_scheduled_execution(self):
+        from django.test import override_settings
+
+        # Retry transitions failed -> sent on confirmed Telegram response
+        failed = Notification.objects.create(
+            workspace=self.ws_a,
+            monitor=self.monitor,
+            notification_type=Notification.Type.DOWNTIME,
+            channel="telegram",
+            title="Retry Me",
+            message="Previous timeout",
+            delivery_status=Notification.DeliveryStatus.FAILED,
+            delivered=False,
+            attempts=1,
+            delivery_error="Telegram API request timed out.",
+        )
+        self.client.force_authenticate(user=self.owner)
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID="",
+            WORKER_SERVICE_TOKEN="worker-secret-token",
+        ):
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 777)):
+                retry_res = self.client.post(
+                    f"/api/v1/notifications/{failed.id}/retry/",
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                )
+                self.assertEqual(retry_res.status_code, 200)
+                self.assertEqual(retry_res.json()["delivery_status"], "sent")
+                self.assertEqual(retry_res.json()["attempts"], 2)
+
+            # Mark single read (must not crash on sliced queryset!)
+            read_res = self.client.post(
+                f"/api/v1/notifications/{failed.id}/mark-read/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            )
+            self.assertEqual(read_res.status_code, 200)
+            self.assertTrue(read_res.json()["is_read"])
+
+            # Mark all read
+            mark_all = self.client.post(
+                "/api/v1/notifications/mark-all-read/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            )
+            self.assertEqual(mark_all.status_code, 200)
+
+            # Cloudflare scheduled execute-job triggers monitor check & notifications
+            job = MonitoringJob.objects.create(monitor=self.monitor, idempotency_key="sched-tg-1")
+
+            def fake_check(mon):
+                chk = MonitorCheck.objects.create(
+                    monitor=mon,
+                    workspace=mon.workspace,
+                    status=Monitor.Status.OFFLINE,
+                    http_status=503,
+                    error_classification="HTTP 503",
+                )
+                update_monitor_state_and_incidents(mon, chk)
+                return chk
+
+            with patch("apps.core.views.execute_monitor_check", side_effect=fake_check):
+                with patch("apps.core.views.inspect_ssl_certificate", return_value=None):
+                    with patch("apps.core.views.check_domain_expiry", return_value=None):
+                        with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 888)) as mock_tg:
+                            exec_res = self.client.post(
+                                "/api/v1/automation/internal/execute-job/",
+                                {"job_id": str(job.id)},
+                                HTTP_X_WORKER_TOKEN="worker-secret-token",
+                                format="json",
+                            )
+                            self.assertEqual(exec_res.status_code, 200)
+                            self.assertGreaterEqual(exec_res.json()["notifications_emitted"], 2)
+                            mock_tg.assert_called_once()
+
+

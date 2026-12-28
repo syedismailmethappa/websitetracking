@@ -179,25 +179,48 @@ export interface StatusPageConfig {
   components: StatusPageComponent[];
 }
 
+export type NotificationType =
+  | 'downtime'
+  | 'recovery'
+  | 'ssl_expiry'
+  | 'domain_expiry'
+  | 'slow_response'
+  | 'summary';
+
+export type NotificationDeliveryStatus = 'pending' | 'sent' | 'failed';
+export type NotificationChannelType = 'in_app' | 'email' | 'telegram';
+export type NotificationConfigSource = 'builtin' | 'workspace' | 'server_default' | 'none';
+
 export interface NotificationItem {
   id: string;
-  type: 'downtime' | 'recovery' | 'ssl_expiry' | 'slow_response' | 'summary';
+  monitorId: string | null;
+  type: NotificationType;
   title: string;
   message: string;
-  monitorName?: string;
-  channel: 'in_app' | 'email' | 'telegram';
+  monitorName?: string | null;
+  channel: NotificationChannelType;
   read: boolean;
+  deliveryStatus: NotificationDeliveryStatus;
+  delivered: boolean;
+  deliveryError: string;
+  attempts: number;
+  lastAttemptAt: string | null;
+  deliveredAt: string | null;
   createdAt: string;
 }
 
 export interface NotificationChannel {
   id: string;
-  channelType: 'email' | 'telegram' | 'in_app';
+  channelType: NotificationChannelType;
   name: string;
   configured: boolean;
   enabled: boolean;
+  source: NotificationConfigSource;
+  reason: string;
   cooldownMinutes: number;
   lastTestedAt: string | null;
+  hasWorkspaceRecipient: boolean;
+  canSendTest: boolean;
 }
 
 export interface AITroubleshootingResult {

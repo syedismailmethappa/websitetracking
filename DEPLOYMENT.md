@@ -33,8 +33,16 @@ Deploy PulseWatch AI using free-tier-friendly services:
    - `FRONTEND_URL`: `https://<your-frontend>.workers.dev`
    - `FIELD_ENCRYPTION_KEY`: generate via `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
    - `WORKER_SERVICE_TOKEN`: long random token shared ONLY with `cloudflare-scheduler`
-   - Optional: `GEMINI_API_KEY`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER_EMAIL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`
-4. Verify `GET https://<your-render-service>.onrender.com/api/health/` returns `{"status":"ok","database":"ok",...}` and Swagger loads at `/api/docs/`.
+   - Optional: `GEMINI_API_KEY`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER_EMAIL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_DEFAULT_CHAT_ID`, `TELEGRAM_DEFAULT_WORKSPACE_ID`
+4. Run database migrations after deploying schema updates:
+   - `python manage.py makemigrations && python manage.py migrate`
+5. Verify `GET https://<your-render-service>.onrender.com/api/health/` returns `{"status":"ok","database":"ok",...}` and Swagger loads at `/api/docs/`.
+
+**Telegram Bot notifications & multi-workspace safety**:
+- Create a bot via `@BotFather` and set `TELEGRAM_BOT_TOKEN` on Render (server-side only; never expose to the frontend or logs).
+- Set `TELEGRAM_DEFAULT_CHAT_ID` to the target chat or group ID.
+- In multi-workspace deployments, set `TELEGRAM_DEFAULT_WORKSPACE_ID` (workspace UUID or slug) to bind the default chat to one workspace and prevent events from other workspaces from leaking into it. Other workspaces can configure their own encrypted chat ID via the Owner/Admin channel API (`PATCH /api/v1/notifications/channels/telegram/`).
+- Automated alerts cover downtime, recovery, slow response, SSL certificate expiry, and domain expiry via both manual checks and the Cloudflare scheduled worker.
 
 **Free-tier notes**: Render free web services spin down after inactivity; cold starts can temporarily delay incoming checks. Do **not** configure monitors solely to prevent platform sleep policies.
 
