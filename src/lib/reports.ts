@@ -301,7 +301,7 @@ export async function fetchAuthenticatedReportBlob(
   const qs = buildReportQueryString(params);
   const path = kind === 'pdf' ? '/api/v1/reports/export/pdf/' : '/api/v1/reports/export/csv/';
   const headers = new Headers({
-    Accept: kind === 'pdf' ? 'application/pdf' : 'text/csv',
+    Accept: '*/*',
     'X-Requested-With': 'XMLHttpRequest',
   });
   if (workspaceId) headers.set('X-Workspace-Id', workspaceId);
