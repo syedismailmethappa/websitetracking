@@ -251,6 +251,7 @@ def me_view(request):
 
 
 class MonitorViewSet(viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = MonitorSerializer
     permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
 
