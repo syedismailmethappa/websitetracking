@@ -519,8 +519,9 @@ def build_comprehensive_report_data(
         "includeAi": bool(include_ai),
         "aiRecommendations": ai_recommendations,
         "aiDisclaimer": (
-            "AI-generated suggestions are derived from sanitized incident metadata and must be "
-            "verified independently from measured monitoring facts."
+            "AI-generated suggestions are based on sanitized incident metadata, "
+            "not measured monitoring facts. Always verify independently before "
+            "acting on these suggestions."
         ),
     }
 

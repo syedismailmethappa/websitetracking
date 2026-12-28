@@ -2136,15 +2136,36 @@ class MonitorManagementTests(TestCase):
         )
         with patch("apps.core.views.execute_monitor_check") as mock_exec:
             with patch("django.conf.settings.WORKER_SERVICE_TOKEN", "worker-test-secret"):
+                # Worker-token authentication must still be enforced
+                denied_res = self.client.post(
+                    "/api/v1/automation/internal/execute-job/",
+                    {"job_id": str(job.id)},
+                    format="json",
+                )
+                self.assertEqual(denied_res.status_code, 403)
+
                 sched_res = self.client.post(
-                    "/api/v1/automation/execute/",
+                    "/api/v1/automation/internal/execute-job/",
+                    {"job_id": str(job.id)},
+                    HTTP_X_WORKER_TOKEN="worker-test-secret",
+                    format="json",
+                )
+                replay_res = self.client.post(
+                    "/api/v1/automation/internal/execute-job/",
                     {"job_id": str(job.id)},
                     HTTP_X_WORKER_TOKEN="worker-test-secret",
                     format="json",
                 )
         self.assertEqual(sched_res.status_code, 200)
         self.assertEqual(sched_res.json()["status"], "skipped_paused")
+        self.assertEqual(sched_res.json()["notifications_emitted"], 0)
+        self.assertEqual(replay_res.status_code, 200)
+        self.assertIn("idempotent", replay_res.json().get("detail", "").lower())
         mock_exec.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(job.status, MonitoringJob.JobStatus.COMPLETED)
+        self.assertEqual(Notification.objects.filter(workspace=self.ws_a).count(), 0)
+        self.assertEqual(Incident.objects.filter(workspace=self.ws_a).count(), 0)
 
         # Manual check on paused monitor persists check without unpausing
         self.mon_a.refresh_from_db()
