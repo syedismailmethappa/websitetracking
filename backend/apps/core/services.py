@@ -1902,7 +1902,7 @@ def compute_overall_public_status(components: list[dict]) -> str:
         return "insufficient_data"
     offline_count = sum(1 for s in observed if s == "major_outage")
     if offline_count > 0:
-        if offline_count == len(observed) or offline_count / len(observed) >= 0.5:
+        if offline_count == len(monitored):
             return "major_outage"
         return "partial_outage"
     if any(s == "degraded" for s in observed):

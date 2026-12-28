@@ -10,6 +10,7 @@ from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.core.models import (
     Incident,
+    IncidentUpdate,
     Monitor,
     MonitorCheck,
     MonitoringJob,
@@ -1474,13 +1475,35 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
         self.mon_public.save(update_fields=["status"])
         self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "major_outage")
 
-        # Add second visible online component => partial_outage
+        # Add second visible online component (with real check) => partial_outage
         self.mon_hidden.status = Monitor.Status.ONLINE
         self.mon_hidden.save(update_fields=["status"])
+        MonitorCheck.objects.create(
+            monitor=self.mon_hidden,
+            workspace=self.ws_a,
+            status=Monitor.Status.ONLINE,
+            response_time_ms=120,
+            checked_at=now - timedelta(minutes=2),
+        )
         comp2 = self.page_a.components.get(monitor=self.mon_hidden)
         comp2.is_visible = True
         comp2.save(update_fields=["is_visible"])
         self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "partial_outage")
+
+        # Both selected visible components confirmed offline => major_outage
+        self.mon_hidden.status = Monitor.Status.OFFLINE
+        self.mon_hidden.save(update_fields=["status"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "major_outage")
+
+        # One offline, one unobserved/unknown => partial_outage (unknown not assumed offline)
+        self.mon_hidden.status = Monitor.Status.UNKNOWN
+        self.mon_hidden.save(update_fields=["status"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "partial_outage")
+
+        # One healthy, one unobserved/unknown => operational_partial_data (unknown not assumed healthy)
+        self.mon_public.status = Monitor.Status.ONLINE
+        self.mon_public.save(update_fields=["status"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "operational_partial_data")
 
     def test_workspace_isolation_rbac_and_plan_limit(self):
         # Member cannot create, update, publish, or delete status pages
