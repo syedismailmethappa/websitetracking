@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Bell,
+  CalendarClock,
   Check,
   CheckCircle2,
   Clock,
@@ -10,6 +11,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { DEMO_CHANNELS, DEMO_NOTIFICATIONS } from '../../lib/demoData';
@@ -17,6 +19,7 @@ import { ApiError } from '../../lib/api';
 import {
   fetchNotifications,
   fetchNotificationStatus,
+  fetchReportSettings,
   getChannelConfigLabel,
   getChannelLabel,
   getNotificationTypeLabel,
@@ -24,10 +27,82 @@ import {
   retryNotificationDelivery,
   sanitizeDisplayError,
   sendTestNotification,
+  sendTestReport,
+  updateReportSettings,
 } from '../../lib/notifications';
 import { formatISTShort } from '../../lib/utils';
 import { useAuth } from '../../contexts/AuthContext';
-import type { NotificationChannel, NotificationChannelType, NotificationItem } from '../../types';
+import type {
+  NotificationChannel,
+  NotificationChannelType,
+  NotificationItem,
+  ReportRun,
+  ReportSettings,
+  ReportType,
+} from '../../types';
+
+const DEFAULT_REPORT_SETTINGS: ReportSettings = {
+  dailyReportEnabled: true,
+  weeklyReportEnabled: true,
+  reportTime: '08:00',
+  timezone: 'Asia/Kolkata',
+  weeklyDay: 0,
+  aiIncidentAnalysisEnabled: true,
+  updatedAt: null,
+};
+
+const WEEKDAY_OPTIONS = [
+  { value: 0, label: 'Monday' },
+  { value: 1, label: 'Tuesday' },
+  { value: 2, label: 'Wednesday' },
+  { value: 3, label: 'Thursday' },
+  { value: 4, label: 'Friday' },
+  { value: 5, label: 'Saturday' },
+  { value: 6, label: 'Sunday' },
+];
+
+const TIMEZONE_OPTIONS = [
+  'Asia/Kolkata',
+  'UTC',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+];
+
+function ReportRunBadge({ status }: { status: ReportRun['status'] }) {
+  if (status === 'sent') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-[#22C55E]">
+        <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+        Sent
+      </span>
+    );
+  }
+  if (status === 'pending') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-[#F59E0B]">
+        <Clock className="w-3 h-3" aria-hidden="true" />
+        Pending
+      </span>
+    );
+  }
+  if (status === 'skipped') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+        Skipped
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-red-700 dark:text-[#EF4444]">
+      <AlertCircle className="w-3 h-3" aria-hidden="true" />
+      Failed
+    </span>
+  );
+}
 
 function DeliveryStatusBadge({ status }: { status: NotificationItem['deliveryStatus'] }) {
   if (status === 'sent') {
@@ -62,12 +137,15 @@ export function NotificationsPage() {
   const [previewItems, setPreviewItems] = useState<NotificationItem[]>(DEMO_NOTIFICATIONS);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'info'; message: string } | null>(null);
   const [testingChannel, setTestingChannel] = useState<NotificationChannelType | null>(null);
+  const [testingReport, setTestingReport] = useState<ReportType | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [channelFilter, setChannelFilter] = useState<'all' | NotificationChannelType>('all');
   const [deliveryFilter, setDeliveryFilter] = useState<'all' | NotificationItem['deliveryStatus']>('all');
+  const [reportDraft, setReportDraft] = useState<ReportSettings>(DEFAULT_REPORT_SETTINGS);
 
   const statusQueryKey = ['notification-status', activeWorkspace?.id ?? 'default'] as const;
   const listQueryKey = ['notifications', activeWorkspace?.id ?? 'default'] as const;
+  const reportSettingsQueryKey = ['report-settings', activeWorkspace?.id ?? 'default'] as const;
 
   const statusQuery = useQuery({
     queryKey: statusQueryKey,
@@ -84,6 +162,20 @@ export function NotificationsPage() {
       !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
     queryFn: () => fetchNotifications(activeWorkspace?.id),
   });
+
+  const reportSettingsQuery = useQuery({
+    queryKey: reportSettingsQueryKey,
+    enabled: isLive && isAuthenticated && !checkingHealth,
+    retry: (failureCount, err) =>
+      !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
+    queryFn: () => fetchReportSettings(activeWorkspace?.id),
+  });
+
+  useEffect(() => {
+    if (reportSettingsQuery.data?.settings) {
+      setReportDraft(reportSettingsQuery.data.settings);
+    }
+  }, [reportSettingsQuery.data?.settings]);
 
   const channels: NotificationChannel[] = useMemo(() => {
     if (isLive) {
@@ -252,9 +344,106 @@ export function NotificationsPage() {
     retryMutation.mutate(item);
   };
 
+  const saveReportSettingsMutation = useMutation({
+    mutationFn: (next: Partial<ReportSettings>) => updateReportSettings(next, activeWorkspace?.id),
+    onSuccess: (data) => {
+      queryClient.setQueryData(reportSettingsQueryKey, data);
+      setReportDraft(data.settings);
+      setFeedback({ kind: 'success', message: 'Scheduled report and AI analysis settings saved.' });
+    },
+    onError: (err) => {
+      const detail =
+        err instanceof ApiError ? err.detail : err instanceof Error ? err.message : 'Unable to save settings.';
+      setFeedback({ kind: 'error', message: `Failed to save report settings: ${sanitizeDisplayError(detail)}` });
+    },
+  });
+
+  const testReportMutation = useMutation({
+    mutationFn: async (reportType: ReportType) => {
+      setTestingReport(reportType);
+      const run = await sendTestReport(reportType, activeWorkspace?.id);
+      return { reportType, run };
+    },
+    onSuccess: async ({ reportType, run }) => {
+      setFeedback({
+        kind: 'success',
+        message: `Test ${reportType} report confirmed delivered to Telegram at ${formatISTShort(
+          run.deliveredAt ?? run.createdAt
+        )}.`,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: reportSettingsQueryKey }),
+        queryClient.invalidateQueries({ queryKey: listQueryKey }),
+      ]);
+    },
+    onError: async (err, reportType) => {
+      const detail =
+        err instanceof ApiError ? err.detail : err instanceof Error ? err.message : 'Report delivery failed.';
+      setFeedback({
+        kind: 'error',
+        message: `Test ${reportType} report failed: ${sanitizeDisplayError(detail)}`,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: reportSettingsQueryKey }),
+        queryClient.invalidateQueries({ queryKey: listQueryKey }),
+      ]);
+    },
+    onSettled: () => {
+      setTestingReport(null);
+    },
+  });
+
+  const canManageReports = isLive ? Boolean(reportSettingsQuery.data?.canManage) : false;
+  const geminiConfigured = isLive ? Boolean(reportSettingsQuery.data?.geminiConfigured) : false;
+  const telegramConfiguredForReports = isLive ? Boolean(reportSettingsQuery.data?.telegramConfigured) : false;
+  const recentReports = isLive ? reportSettingsQuery.data?.recentReports ?? [] : [];
+
+  const handleSaveReportSettings = () => {
+    setFeedback(null);
+    if (!isLive) {
+      setFeedback({
+        kind: 'info',
+        message: 'Preview Mode is read-only. Connect the Django backend to persist report settings.',
+      });
+      return;
+    }
+    if (!canManageReports) {
+      setFeedback({ kind: 'error', message: 'Only workspace Owners and Admins can update report settings.' });
+      return;
+    }
+    saveReportSettingsMutation.mutate(reportDraft);
+  };
+
+  const handleSendTestReport = (reportType: ReportType) => {
+    setFeedback(null);
+    if (!isLive) {
+      setFeedback({
+        kind: 'info',
+        message: `Preview Mode is read-only. Connect the Django backend to send a real ${reportType} test report.`,
+      });
+      return;
+    }
+    if (!canManageReports) {
+      setFeedback({ kind: 'error', message: 'Only workspace Owners and Admins can send test reports.' });
+      return;
+    }
+    if (!telegramConfiguredForReports) {
+      setFeedback({
+        kind: 'error',
+        message: 'Telegram is not configured for this workspace yet.',
+      });
+      return;
+    }
+    testReportMutation.mutate(reportType);
+  };
+
   const refreshAll = () => {
     if (!isLive) return;
-    void Promise.all([statusQuery.refetch(), notificationsQuery.refetch()]);
+    void Promise.all([
+      statusQuery.refetch(),
+      notificationsQuery.refetch(),
+      reportSettingsQuery.refetch(),
+    ]);
   };
 
   return (
@@ -442,6 +631,192 @@ export function NotificationsPage() {
               </div>
             );
           })
+        )}
+      </div>
+
+      {/* Scheduled Telegram Reports & AI Incident Analysis */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <CalendarClock className="w-4 h-4 text-indigo-600 dark:text-[#22D3EE]" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Scheduled Reports & AI Incident Analysis
+              </h3>
+            </div>
+            <p className="text-xs text-slate-500">
+              Automated daily (8:00 AM IST default) and weekly Telegram summaries powered by the 5-minute Cloudflare scheduler.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+            <span className={telegramConfiguredForReports ? 'text-emerald-600 dark:text-[#22C55E]' : ''}>
+              Telegram: {isLive ? (telegramConfiguredForReports ? 'Ready' : 'Not configured') : 'Preview'}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Sparkles className="w-3 h-3" aria-hidden="true" />
+              <span className={geminiConfigured ? 'text-emerald-600 dark:text-[#22C55E]' : ''}>
+                Gemini AI: {isLive ? (geminiConfigured ? 'Ready' : 'Not configured') : 'Preview'}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
+            <span className="text-slate-700 dark:text-slate-200 font-medium">Daily Telegram report</span>
+            <input
+              type="checkbox"
+              checked={reportDraft.dailyReportEnabled}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) => setReportDraft((prev) => ({ ...prev, dailyReportEnabled: e.target.checked }))}
+              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
+            <span className="text-slate-700 dark:text-slate-200 font-medium">Weekly Telegram report</span>
+            <input
+              type="checkbox"
+              checked={reportDraft.weeklyReportEnabled}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) => setReportDraft((prev) => ({ ...prev, weeklyReportEnabled: e.target.checked }))}
+              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
+            <span className="text-slate-700 dark:text-slate-200 font-medium">AI incident analysis</span>
+            <input
+              type="checkbox"
+              checked={reportDraft.aiIncidentAnalysisEnabled}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) =>
+                setReportDraft((prev) => ({ ...prev, aiIncidentAnalysisEnabled: e.target.checked }))
+              }
+              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <div className="space-y-1">
+            <label htmlFor="report-time" className="block text-[11px] font-medium text-slate-500">
+              Preferred time (24h)
+            </label>
+            <input
+              id="report-time"
+              type="time"
+              value={reportDraft.reportTime}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) => setReportDraft((prev) => ({ ...prev, reportTime: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="report-timezone" className="block text-[11px] font-medium text-slate-500">
+              Timezone
+            </label>
+            <select
+              id="report-timezone"
+              value={reportDraft.timezone}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) => setReportDraft((prev) => ({ ...prev, timezone: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+            >
+              {TIMEZONE_OPTIONS.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="report-weekly-day" className="block text-[11px] font-medium text-slate-500">
+              Weekly report day
+            </label>
+            <select
+              id="report-weekly-day"
+              value={reportDraft.weeklyDay}
+              disabled={!isLive || !canManageReports}
+              onChange={(e) => setReportDraft((prev) => ({ ...prev, weeklyDay: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+            >
+              {WEEKDAY_OPTIONS.map((day) => (
+                <option key={day.value} value={day.value}>
+                  {day.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <p className="text-[11px] text-slate-500">
+            {isLive
+              ? canManageReports
+                ? 'AI analysis sends only redacted monitor telemetry—never credentials or headers.'
+                : 'Read-only: Owner or Admin role required to edit settings or send test reports.'
+              : 'Preview Mode is read-only. Connect Django to configure scheduled reports.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!isLive || !canManageReports || !telegramConfiguredForReports || testingReport !== null}
+              onClick={() => handleSendTestReport('daily')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {testingReport === 'daily' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              Test Daily
+            </button>
+            <button
+              type="button"
+              disabled={!isLive || !canManageReports || !telegramConfiguredForReports || testingReport !== null}
+              onClick={() => handleSendTestReport('weekly')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {testingReport === 'weekly' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              Test Weekly
+            </button>
+            <button
+              type="button"
+              disabled={!isLive || !canManageReports || saveReportSettingsMutation.isPending}
+              onClick={handleSaveReportSettings}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              {saveReportSettingsMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Save Settings
+            </button>
+          </div>
+        </div>
+
+        {isLive && recentReports.length > 0 && (
+          <div className="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
+            <p className="text-[11px] font-medium text-slate-500">Recent report runs</p>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              {recentReports.slice(0, 5).map((run) => (
+                <div key={run.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="font-medium text-slate-800 dark:text-slate-100 capitalize">
+                      {run.reportType}
+                    </span>
+                    <span className="text-[11px] text-slate-500 capitalize">{run.triggerSource}</span>
+                    <ReportRunBadge status={run.status} />
+                    <span className="text-[11px] text-slate-400 font-mono-tabular">{run.periodKey}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-400 font-mono-tabular">
+                    {formatISTShort(run.deliveredAt ?? run.createdAt)}
+                  </div>
+                  {run.deliveryError && (
+                    <p className="w-full text-[11px] text-red-600 dark:text-red-400 break-words">
+                      {run.deliveryError}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
 

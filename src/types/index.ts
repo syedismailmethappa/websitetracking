@@ -223,6 +223,42 @@ export interface NotificationChannel {
   canSendTest: boolean;
 }
 
+export type ReportType = 'daily' | 'weekly';
+export type ReportRunStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+
+export interface ReportSettings {
+  dailyReportEnabled: boolean;
+  weeklyReportEnabled: boolean;
+  reportTime: string;
+  timezone: string;
+  weeklyDay: number;
+  aiIncidentAnalysisEnabled: boolean;
+  updatedAt: string | null;
+}
+
+export interface ReportRun {
+  id: string;
+  reportType: ReportType;
+  triggerSource: 'scheduled' | 'test';
+  periodKey: string;
+  windowStart: string;
+  windowEnd: string;
+  status: ReportRunStatus;
+  stats: Record<string, unknown>;
+  deliveryError: string;
+  attempts: number;
+  createdAt: string;
+  deliveredAt: string | null;
+}
+
+export interface ReportSettingsResponse {
+  settings: ReportSettings;
+  geminiConfigured: boolean;
+  telegramConfigured: boolean;
+  canManage: boolean;
+  recentReports: ReportRun[];
+}
+
 export interface AITroubleshootingResult {
   id: string;
   errorCode: string;

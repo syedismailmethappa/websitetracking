@@ -229,6 +229,9 @@ class Incident(models.Model):
     started_at = models.DateTimeField(default=timezone.now, db_index=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     duration_minutes = models.PositiveIntegerField(null=True, blank=True)
+    ai_analysis_json = models.JSONField(default=dict, blank=True)
+    ai_analyzed_at = models.DateTimeField(null=True, blank=True)
+    ai_analysis_status = models.CharField(max_length=16, blank=True, default="")
 
     class Meta:
         db_table = "pw_incidents"
@@ -459,3 +462,63 @@ class AuditLog(models.Model):
 
     class Meta:
         db_table = "pw_audit_logs"
+
+
+class WorkspaceReportSettings(models.Model):
+    workspace = models.OneToOneField(Workspace, on_delete=models.CASCADE, related_name="report_settings")
+    daily_report_enabled = models.BooleanField(default=True)
+    weekly_report_enabled = models.BooleanField(default=True)
+    report_time = models.CharField(max_length=5, default="08:00")  # HH:MM (24-hour)
+    timezone = models.CharField(max_length=64, default="Asia/Kolkata")
+    weekly_day = models.PositiveSmallIntegerField(default=0)  # 0 = Monday .. 6 = Sunday
+    ai_incident_analysis_enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "pw_report_settings"
+
+
+class ReportRun(models.Model):
+    class ReportType(models.TextChoices):
+        DAILY = "daily", "Daily"
+        WEEKLY = "weekly", "Weekly"
+
+    class TriggerSource(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        TEST = "test", "Test"
+
+    class RunStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+        SKIPPED = "skipped", "Skipped"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="report_runs")
+    report_type = models.CharField(max_length=16, choices=ReportType.choices)
+    trigger_source = models.CharField(max_length=16, choices=TriggerSource.choices, default=TriggerSource.SCHEDULED)
+    period_key = models.CharField(max_length=64, db_index=True)
+    idempotency_key = models.CharField(max_length=200, unique=True)
+    window_start = models.DateTimeField()
+    window_end = models.DateTimeField()
+    status = models.CharField(max_length=16, choices=RunStatus.choices, default=RunStatus.PENDING, db_index=True)
+    stats_json = models.JSONField(default=dict, blank=True)
+    message_text = models.TextField(blank=True, default="")
+    delivery_error = models.TextField(blank=True, default="")
+    attempts = models.PositiveSmallIntegerField(default=0)
+    notification = models.ForeignKey(
+        Notification,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="report_runs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pw_report_runs"
+        indexes = [
+            models.Index(fields=["workspace", "-created_at"]),
+            models.Index(fields=["report_type", "status"]),
+        ]

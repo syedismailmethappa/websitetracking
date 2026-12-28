@@ -886,3 +886,303 @@ class TelegramNotificationSystemTests(TestCase):
                             mock_tg.assert_called_once()
 
 
+class ScheduledReportsAndAIIncidentTests(TestCase):
+    FAKE_TOKEN = "111222333:AAFakeReportBotToken987654321"
+    FAKE_CHAT_ID = "-1001112223334"
+    WORKER_TOKEN = "worker-reports-secret"
+
+    def setUp(self):
+        from apps.core.models import WorkspaceReportSettings
+
+        self.client = APIClient()
+        self.owner_a = User.objects.create_user(
+            email="rep-owner-a@example.com", password="StrongPassword123!", full_name="Owner A"
+        )
+        self.member_a = User.objects.create_user(
+            email="rep-member-a@example.com", password="StrongPassword123!", full_name="Member A"
+        )
+        self.owner_b = User.objects.create_user(
+            email="rep-owner-b@example.com", password="StrongPassword123!", full_name="Owner B"
+        )
+
+        self.ws_a = Workspace.objects.create(name="Report WS A", slug="report-ws-a", monitor_limit=10)
+        self.ws_b = Workspace.objects.create(name="Report WS B", slug="report-ws-b", monitor_limit=10)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.owner_a, role=WorkspaceMember.Role.OWNER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.member_a, role=WorkspaceMember.Role.MEMBER)
+        WorkspaceMember.objects.create(workspace=self.ws_b, user=self.owner_b, role=WorkspaceMember.Role.OWNER)
+
+        self.settings_a = WorkspaceReportSettings.objects.create(
+            workspace=self.ws_a,
+            daily_report_enabled=True,
+            weekly_report_enabled=True,
+            report_time="08:00",
+            timezone="Asia/Kolkata",
+            weekly_day=0,
+            ai_incident_analysis_enabled=True,
+        )
+        self.mon_fast = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Fast Service",
+            url="https://user:pass@api.example.com/v1/health?api_key=SECRET_QUERY_TOKEN",
+            monitor_type=Monitor.Type.API,
+            status=Monitor.Status.ONLINE,
+            interval_minutes=5,
+            retry_threshold=1,
+            custom_headers={"Authorization": "Bearer HEADER_SECRET_XYZ"},
+            last_status_code=502,
+            last_response_ms=250,
+            last_error_class="Unexpected HTTP 502",
+        )
+        self.mon_slow = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Slow Service",
+            url="https://slow.example.com/health",
+            status=Monitor.Status.DEGRADED,
+            interval_minutes=5,
+        )
+        self.mon_b = Monitor.objects.create(
+            workspace=self.ws_b,
+            name="Foreign WS B Monitor",
+            url="https://b.example.com/health",
+            status=Monitor.Status.OFFLINE,
+        )
+
+    def _mock_tg_response(self, status_code=200, ok=True, message_id=701, description=""):
+        from unittest.mock import MagicMock
+
+        resp = MagicMock()
+        resp.status_code = status_code
+        payload = {"ok": ok}
+        if ok:
+            payload["result"] = {"message_id": message_id}
+        else:
+            payload["description"] = description or "Bad Request"
+        resp.json.return_value = payload
+        return resp
+
+    def test_ist_timezone_scheduling_daily_and_weekly(self):
+        from datetime import datetime, timezone as dt_timezone
+        from apps.core.services import is_report_due
+
+        # Monday 2026-12-28 07:55 IST == 02:25 UTC -> NOT due yet
+        before_utc = datetime(2026, 12, 28, 2, 25, tzinfo=dt_timezone.utc)
+        due_d, key_d, _, _ = is_report_due(self.settings_a, "daily", now_utc=before_utc)
+        due_w, key_w, _, _ = is_report_due(self.settings_a, "weekly", now_utc=before_utc)
+        self.assertFalse(due_d)
+        self.assertFalse(due_w)
+        self.assertEqual(key_d, "daily:2026-12-28")
+        self.assertEqual(key_w, "weekly:2026-W53")
+
+        # Monday 2026-12-28 08:00 IST == 02:30 UTC -> BOTH due
+        at_utc = datetime(2026, 12, 28, 2, 30, tzinfo=dt_timezone.utc)
+        due_d2, _, _, _ = is_report_due(self.settings_a, "daily", now_utc=at_utc)
+        due_w2, _, _, _ = is_report_due(self.settings_a, "weekly", now_utc=at_utc)
+        self.assertTrue(due_d2)
+        self.assertTrue(due_w2)
+
+        # Tuesday 2026-12-29 08:05 IST == 02:35 UTC -> daily due, weekly NOT due
+        tue_utc = datetime(2026, 12, 29, 2, 35, tzinfo=dt_timezone.utc)
+        due_d3, key_d3, _, _ = is_report_due(self.settings_a, "daily", now_utc=tue_utc)
+        due_w3, _, _, _ = is_report_due(self.settings_a, "weekly", now_utc=tue_utc)
+        self.assertTrue(due_d3)
+        self.assertFalse(due_w3)
+        self.assertEqual(key_d3, "daily:2026-12-29")
+
+    def test_report_accuracy_weekly_comparison_and_duplicate_prevention(self):
+        from datetime import datetime, timezone as dt_timezone
+        from django.test import override_settings
+        from apps.core.models import DomainExpiryRecord, ReportRun, SSLCertificate
+        from apps.core.services import build_report_stats, run_due_reports_for_all_workspaces
+
+        end_utc = datetime(2026, 12, 28, 2, 30, tzinfo=dt_timezone.utc)  # Mon 08:00 IST
+        start_7d = end_utc - timedelta(days=7)
+
+        # Current week checks: Fast (100ms, online), Slow (1200ms, online & 500ms, offline)
+        MonitorCheck.objects.create(
+            monitor=self.mon_fast, workspace=self.ws_a, status=Monitor.Status.ONLINE, response_time_ms=100, checked_at=end_utc - timedelta(hours=2)
+        )
+        MonitorCheck.objects.create(
+            monitor=self.mon_slow, workspace=self.ws_a, status=Monitor.Status.ONLINE, response_time_ms=1200, checked_at=end_utc - timedelta(hours=2)
+        )
+        MonitorCheck.objects.create(
+            monitor=self.mon_slow, workspace=self.ws_a, status=Monitor.Status.OFFLINE, response_time_ms=500, checked_at=end_utc - timedelta(hours=1)
+        )
+        # Previous week check (100% uptime, 200ms)
+        MonitorCheck.objects.create(
+            monitor=self.mon_fast, workspace=self.ws_a, status=Monitor.Status.ONLINE, response_time_ms=200, checked_at=start_7d - timedelta(days=1)
+        )
+        # SSL & Domain warnings
+        SSLCertificate.objects.create(
+            workspace=self.ws_a, monitor=self.mon_fast, hostname="api.example.com", days_remaining=12
+        )
+        DomainExpiryRecord.objects.create(
+            workspace=self.ws_a, domain="example.com", days_remaining=20
+        )
+
+        # Incident resolved inside current week (30m downtime)
+        Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_slow,
+            title="Slow Service outage",
+            status=Incident.Status.RESOLVED,
+            started_at=end_utc - timedelta(hours=3),
+            resolved_at=end_utc - timedelta(hours=2, minutes=30),
+            duration_minutes=30,
+        )
+
+        stats = build_report_stats(self.ws_a, "weekly", start_7d, end_utc, tz_name="Asia/Kolkata")
+        self.assertEqual(stats["total_monitors"], 2)
+        self.assertEqual(stats["uptime_percent"], 66.67)
+        self.assertEqual(stats["downtime_minutes"], 30)
+        self.assertEqual(stats["resolved_incidents"], 1)
+        self.assertEqual(stats["slowest_services"][0]["name"], "Slow Service")
+        self.assertEqual(stats["comparison"]["uptime_delta_percent"], -33.33)
+        self.assertEqual(len(stats["availability_trends"]), 7)
+        self.assertEqual(len(stats["ssl_warnings"]), 1)
+        self.assertEqual(len(stats["domain_warnings"]), 1)
+
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID=str(self.ws_a.id),
+        ):
+            with patch("apps.core.services.httpx.post", return_value=self._mock_tg_response(200, True, 901)) as mock_post:
+                first_summary = run_due_reports_for_all_workspaces(now_utc=end_utc)
+                second_summary = run_due_reports_for_all_workspaces(now_utc=end_utc)
+
+            # ws_a sends daily + weekly once; ws_b is skipped (default scoped to ws_a)
+            self.assertEqual(first_summary["sent"], 2)
+            self.assertEqual(first_summary["skipped"], 2)
+            self.assertEqual(mock_post.call_count, 2)
+            # Re-running at the same instant sends zero duplicates
+            self.assertEqual(second_summary["sent"], 0)
+            self.assertEqual(second_summary["duplicates_prevented"], 2)
+            self.assertEqual(ReportRun.objects.filter(workspace=self.ws_a, status="sent").count(), 2)
+            # Foreign monitor name never appears in ws_a messages
+            for call in mock_post.call_args_list:
+                self.assertNotIn("Foreign WS B Monitor", call.kwargs["json"]["text"])
+
+    def test_failed_telegram_delivery_sanitized_and_test_report_rbac(self):
+        from django.test import override_settings
+
+        # Member blocked from PATCH settings and test report
+        self.client.force_authenticate(user=self.member_a)
+        patch_denied = self.client.patch(
+            "/api/v1/notifications/report-settings/",
+            {"daily_report_enabled": False},
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(patch_denied.status_code, 403)
+        test_denied = self.client.post(
+            "/api/v1/notifications/reports/test/",
+            {"report_type": "daily"},
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(test_denied.status_code, 403)
+
+        # Owner gets sanitized 502 on Telegram failure
+        self.client.force_authenticate(user=self.owner_a)
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID=str(self.ws_a.id),
+        ):
+            leaked = f"Failure on bot{self.FAKE_TOKEN} chat {self.FAKE_CHAT_ID}"
+            with patch(
+                "apps.core.services.httpx.post",
+                return_value=self._mock_tg_response(400, False, description=leaked),
+            ):
+                res = self.client.post(
+                    "/api/v1/notifications/reports/test/",
+                    {"report_type": "daily"},
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                    format="json",
+                )
+            self.assertEqual(res.status_code, 502)
+            body = res.json()
+            self.assertEqual(body["status"], "failed")
+            self.assertNotIn(self.FAKE_TOKEN, str(body))
+            self.assertNotIn(self.FAKE_CHAT_ID, str(body))
+
+    def test_gemini_incident_analysis_scrubs_credentials_and_handles_toggles(self):
+        from unittest.mock import MagicMock
+        from django.test import override_settings
+        from apps.core.models import MonitorCredential
+        from apps.core.services import analyze_incident_with_gemini
+
+        MonitorCredential.objects.create(
+            monitor=self.mon_fast,
+            header_name="X-API-Key",
+            encrypted_value=encrypt_secret("SUPER_SECRET_DB_CRED"),
+            allowed_origin="https://api.example.com",
+        )
+        inc = Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_fast,
+            title="Unexpected HTTP 502",
+            status=Incident.Status.INVESTIGATING,
+            severity=Incident.Severity.CRITICAL,
+            error_details="Unexpected HTTP 502",
+        )
+
+        # Missing API key gracefully reports unavailable without crashing
+        with override_settings(GEMINI_API_KEY=""):
+            res_unavail = analyze_incident_with_gemini(inc, force=True)
+            self.assertEqual(res_unavail["status"], "unavailable")
+            self.assertIsNone(res_unavail["aiSuggestions"])
+
+        # Disabled toggle skips Gemini API call completely
+        self.settings_a.ai_incident_analysis_enabled = False
+        self.settings_a.save(update_fields=["ai_incident_analysis_enabled"])
+        with override_settings(GEMINI_API_KEY="fake-gemini-key"):
+            res_disabled = analyze_incident_with_gemini(inc, force=True)
+            self.assertEqual(res_disabled["status"], "disabled")
+
+        # Enabled: verifies ZERO secrets/query params/headers are sent to Gemini
+        self.settings_a.ai_incident_analysis_enabled = True
+        self.settings_a.save(update_fields=["ai_incident_analysis_enabled"])
+        fake_response = MagicMock()
+        fake_response.text = (
+            '{"possibleRootCause":"Upstream gateway error","errorClassification":"HTTP 502 Bad Gateway",'
+            '"recommendedSteps":["Check upstream logs","Verify health endpoint"],"incidentSeverity":"critical"}'
+        )
+        fake_client = MagicMock()
+        fake_client.models.generate_content.return_value = fake_response
+
+        with override_settings(GEMINI_API_KEY="fake-gemini-key"):
+            with patch("google.genai.Client", return_value=fake_client):
+                res_ok = analyze_incident_with_gemini(inc, user=self.owner_a, force=True)
+
+        self.assertEqual(res_ok["status"], "completed")
+        self.assertIn("verifiedFacts", res_ok)
+        self.assertIn("aiSuggestions", res_ok)
+        prompt_sent = fake_client.models.generate_content.call_args.kwargs["contents"]
+        self.assertNotIn("SECRET_QUERY_TOKEN", prompt_sent)
+        self.assertNotIn("HEADER_SECRET_XYZ", prompt_sent)
+        self.assertNotIn("SUPER_SECRET_DB_CRED", prompt_sent)
+        self.assertNotIn("user:pass", prompt_sent)
+
+    def test_automation_run_reports_requires_worker_token(self):
+        from django.test import override_settings
+
+        # Unauthorized without token
+        denied = self.client.post("/api/v1/automation/internal/run-reports/")
+        self.assertIn(denied.status_code, (401, 403))
+
+        with override_settings(WORKER_SERVICE_TOKEN=self.WORKER_TOKEN):
+            with patch(
+                "apps.core.views.run_due_reports_for_all_workspaces",
+                return_value={"checked": 4, "sent": 1, "failed": 0, "skipped": 1, "duplicates_prevented": 2},
+            ):
+                ok = self.client.post(
+                    "/api/v1/automation/internal/run-reports/",
+                    HTTP_X_WORKER_TOKEN=self.WORKER_TOKEN,
+                )
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()["sent"], 1)
+            self.assertEqual(ok.json()["duplicates_prevented"], 2)
+
+
+

@@ -14,12 +14,14 @@ from .models import (
     MonitorCredential,
     Notification,
     NotificationChannel,
+    ReportRun,
     SSLCertificate,
     StatusPage,
     StatusPageComponent,
     User,
     Workspace,
     WorkspaceMember,
+    WorkspaceReportSettings,
 )
 from .security import SSRFValidationError, encrypt_secret, redact_secrets, sanitize_headers, validate_and_resolve_public_url
 
@@ -264,6 +266,9 @@ class IncidentSerializer(serializers.ModelSerializer):
             "started_at",
             "resolved_at",
             "duration_minutes",
+            "ai_analysis_json",
+            "ai_analyzed_at",
+            "ai_analysis_status",
             "updates",
         ]
 
@@ -349,3 +354,72 @@ class AuditLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = AuditLog
         fields = ["id", "actor_email", "action", "target", "ip_address", "created_at"]
+
+
+class WorkspaceReportSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WorkspaceReportSettings
+        fields = [
+            "daily_report_enabled",
+            "weekly_report_enabled",
+            "report_time",
+            "timezone",
+            "weekly_day",
+            "ai_incident_analysis_enabled",
+            "updated_at",
+        ]
+        read_only_fields = ["updated_at"]
+
+    def validate_report_time(self, value: str) -> str:
+        raw = str(value or "").strip()
+        parts = raw.split(":")
+        if len(parts) != 2:
+            raise serializers.ValidationError("Use HH:MM 24-hour format (e.g. 08:00).")
+        try:
+            hour = int(parts[0])
+            minute = int(parts[1])
+        except ValueError:
+            raise serializers.ValidationError("Use HH:MM 24-hour format (e.g. 08:00).")
+        if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+            raise serializers.ValidationError("Report time must be between 00:00 and 23:59.")
+        return f"{hour:02d}:{minute:02d}"
+
+    def validate_timezone(self, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        tz_name = str(value or "").strip()
+        try:
+            ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise serializers.ValidationError(f"Invalid timezone: {tz_name}")
+        return tz_name
+
+    def validate_weekly_day(self, value: int) -> int:
+        if value < 0 or value > 6:
+            raise serializers.ValidationError("weekly_day must be between 0 (Monday) and 6 (Sunday).")
+        return value
+
+
+class ReportRunSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ReportRun
+        fields = [
+            "id",
+            "report_type",
+            "trigger_source",
+            "period_key",
+            "window_start",
+            "window_end",
+            "status",
+            "stats_json",
+            "delivery_error",
+            "attempts",
+            "created_at",
+            "delivered_at",
+        ]
+        read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["delivery_error"] = redact_secrets(data.get("delivery_error") or "")
+        return data

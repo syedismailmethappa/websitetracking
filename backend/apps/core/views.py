@@ -34,11 +34,13 @@ from .models import (
     MonitoringJob,
     Notification,
     NotificationChannel,
+    ReportRun,
     SSLCertificate,
     StatusPage,
     User,
     Workspace,
     WorkspaceMember,
+    WorkspaceReportSettings,
 )
 from .permissions import (
     HasWorkerServiceToken,
@@ -55,19 +57,25 @@ from .serializers import (
     MonitorCheckSerializer,
     MonitorSerializer,
     NotificationSerializer,
+    ReportRunSerializer,
     SSLCertificateSerializer,
     StatusPageSerializer,
     UserSerializer,
+    WorkspaceReportSettingsSerializer,
     WorkspaceSerializer,
 )
 from .services import (
+    analyze_incident_with_gemini,
     calculate_uptime_and_coverage,
     check_domain_expiry,
     dispatch_notification,
     execute_monitor_check,
+    generate_and_deliver_report,
+    get_or_create_report_settings,
     get_workspace_notification_channels_status,
     inspect_ssl_certificate,
     resolve_telegram_recipient,
+    run_due_reports_for_all_workspaces,
     send_test_notification,
     troubleshoot_with_gemini,
     update_monitor_state_and_incidents,
@@ -356,6 +364,32 @@ class IncidentViewSet(viewsets.ModelViewSet):
         if ws:
             qs = qs.filter(workspace=ws)
         return qs.prefetch_related("updates").select_related("monitor").order_by("-started_at")
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="analyze",
+        permission_classes=[permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner],
+        throttle_classes=[UserRateThrottle, ScopedRateThrottle],
+        throttle_scope="ai",
+    )
+    def analyze(self, request, pk=None):
+        """Runs credential-free Gemini troubleshooting on a confirmed incident."""
+        incident = self.get_object()
+        membership = WorkspaceMember.objects.filter(
+            workspace=incident.workspace, user=request.user
+        ).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can trigger AI incident analysis.")
+        result = analyze_incident_with_gemini(incident, user=request.user, force=True)
+        http_status = status.HTTP_200_OK
+        if result.get("status") == "quota_exceeded":
+            http_status = status.HTTP_429_TOO_MANY_REQUESTS
+        elif result.get("status") in ("unavailable", "disabled"):
+            http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+        elif result.get("status") == "failed":
+            http_status = status.HTTP_502_BAD_GATEWAY
+        return Response(result, status=http_status)
 
 
 class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
@@ -784,6 +818,116 @@ def automation_execute_job(request):
         job.last_error = redact_secrets(str(exc))[:300]
         job.save(update_fields=["status", "last_error"])
         return Response({"detail": "Job execution failed."}, status=500)
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+def report_settings_view(request):
+    """GET returns workspace report settings + provider flags; PATCH updates settings (Owner/Admin only)."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    can_manage = bool(membership and membership.role in IsWorkspaceAdminOrOwner.ALLOWED_ROLES)
+    settings_obj = get_or_create_report_settings(ws)
+
+    if request.method == "PATCH":
+        if not can_manage:
+            raise PermissionDenied("Only workspace Owners and Admins can update scheduled report settings.")
+        serializer = WorkspaceReportSettingsSerializer(settings_obj, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=request.user.email,
+            action="reports.settings_updated",
+            target=(
+                f"daily={settings_obj.daily_report_enabled},"
+                f"weekly={settings_obj.weekly_report_enabled},"
+                f"time={settings_obj.report_time},"
+                f"tz={settings_obj.timezone},"
+                f"ai={settings_obj.ai_incident_analysis_enabled}"
+            ),
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+
+    tg_chat, _tg_source, _tg_reason = resolve_telegram_recipient(ws)
+    recent_runs = ReportRun.objects.filter(workspace=ws).order_by("-created_at")[:15]
+    return Response(
+        {
+            "settings": WorkspaceReportSettingsSerializer(settings_obj).data,
+            "gemini_configured": bool((getattr(settings, "GEMINI_API_KEY", "") or "").strip()),
+            "telegram_configured": bool(tg_chat),
+            "can_manage": can_manage,
+            "recent_reports": ReportRunSerializer(recent_runs, many=True).data,
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+def report_runs_list_view(request):
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+    runs = ReportRun.objects.filter(workspace=ws).order_by("-created_at")[:25]
+    return Response(ReportRunSerializer(runs, many=True).data, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner])
+@throttle_classes([UserRateThrottle, ScopedRateThrottle])
+def report_test_view(request):
+    """Generates and sends a real daily or weekly test report to Telegram for the active workspace."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+        raise PermissionDenied("Only workspace Owners and Admins can send test reports.")
+
+    report_type = str(request.data.get("report_type", ReportRun.ReportType.DAILY)).strip().lower()
+    if report_type not in (ReportRun.ReportType.DAILY, ReportRun.ReportType.WEEKLY):
+        return Response({"detail": "report_type must be 'daily' or 'weekly'."}, status=status.HTTP_400_BAD_REQUEST)
+
+    run = generate_and_deliver_report(
+        workspace=ws,
+        report_type=report_type,
+        trigger_source=ReportRun.TriggerSource.TEST,
+    )
+    AuditLog.objects.create(
+        workspace=ws,
+        actor_email=request.user.email,
+        action="reports.test_sent",
+        target=f"{report_type}:{run.status}",
+        ip_address=request.META.get("REMOTE_ADDR"),
+    )
+    payload = ReportRunSerializer(run).data
+    if run.status == ReportRun.RunStatus.SENT:
+        return Response(payload, status=status.HTTP_200_OK)
+    if run.status == ReportRun.RunStatus.SKIPPED:
+        return Response(
+            {**payload, "detail": redact_secrets(run.delivery_error or "Telegram is not configured for this workspace.")},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+    return Response(
+        {**payload, "detail": redact_secrets(run.delivery_error or "Report delivery failed.")},
+        status=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+report_test_view.throttle_scope = "notification_test"
+
+
+@api_view(["POST"])
+@permission_classes([HasWorkerServiceToken])
+def automation_run_reports(request):
+    """Worker endpoint called by the 5-minute Cloudflare cron to send due daily/weekly reports idempotently."""
+    summary = run_due_reports_for_all_workspaces()
+    return Response(summary, status=status.HTTP_200_OK)
 
 
 @api_view(["GET"])

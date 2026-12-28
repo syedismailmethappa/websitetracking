@@ -4,17 +4,19 @@ import json
 import socket
 import ssl
 import time
+import ipaddress
+import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
 from email.message import EmailMessage
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import dns.resolver
 import httpx
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Avg
 from django.utils import timezone
-
-import ipaddress
 
 from .models import (
     AIUsageLog,
@@ -27,8 +29,10 @@ from .models import (
     MonitorCheck,
     Notification,
     NotificationChannel,
+    ReportRun,
     SSLCertificate,
     Workspace,
+    WorkspaceReportSettings,
 )
 from .security import (
     SSRFValidationError,
@@ -277,12 +281,28 @@ def update_monitor_state_and_incidents(monitor: Monitor, check: MonitorCheck, js
                             message=f"Opened after {monitor.consecutive_failures} consecutive failed checks.",
                             created_by="PulseWatch Scheduler",
                         )
+                        ai_note = ""
+                        try:
+                            ai_res = analyze_incident_with_gemini(inc)
+                            if ai_res.get("status") == "completed":
+                                suggestions = ai_res.get("aiSuggestions") or {}
+                                cause = str(suggestions.get("possibleRootCause") or "").strip()
+                                err_cls = str(suggestions.get("errorClassification") or "").strip()
+                                if cause or err_cls:
+                                    summary_bits = [b for b in (err_cls, cause) if b]
+                                    ai_note = (
+                                        "\n\n[AI Suggestion - verify before acting] "
+                                        + redact_secrets(" — ".join(summary_bits))[:400]
+                                    )
+                        except Exception:
+                            ai_note = ""
                         if monitor.notify_on_down:
+                            base_msg = check.error_classification or "Endpoint failed health checks."
                             emit_notification(
                                 monitor=monitor,
                                 ntype=Notification.Type.DOWNTIME,
                                 title=f"{monitor.name} is Offline",
-                                message=check.error_classification or "Endpoint failed health checks.",
+                                message=f"{base_msg}{ai_note}",
                                 dedupe_key=f"down:{inc.id}",
                                 idempotent_once=True,
                             )
@@ -1031,3 +1051,714 @@ def troubleshoot_with_gemini(workspace, user, error_code: str, redacted_summary:
         "cached": False,
         "source": "gemini",
     }
+
+
+def _strip_url_sensitive_parts(raw_url: str) -> str:
+    """Returns scheme://host[:port]/path with userinfo, query string, and fragment stripped."""
+    try:
+        parsed = urlparse(raw_url or "")
+        host = parsed.hostname or ""
+        if not host:
+            return ""
+        netloc = f"{host}:{parsed.port}" if parsed.port else host
+        return urlunparse((parsed.scheme, netloc, parsed.path or "/", "", "", ""))
+    except Exception:
+        return ""
+
+
+def _build_safe_incident_facts(incident: Incident) -> dict:
+    """Builds strictly credential-free verified facts from DB fields only."""
+    mon = incident.monitor
+    return {
+        "monitorName": str(mon.name or ""),
+        "safeUrl": _strip_url_sensitive_parts(mon.url),
+        "httpMethod": str(mon.http_method or "GET"),
+        "expectedStatusCodes": list(mon.expected_status_codes or [200]),
+        "lastHttpStatus": mon.last_status_code,
+        "lastResponseTimeMs": mon.last_response_ms,
+        "retryThreshold": int(mon.retry_threshold or 1),
+        "consecutiveFailures": int(mon.consecutive_failures or 0),
+        "errorClassification": redact_secrets(incident.error_details or mon.last_error_class or "Unknown error")[:240],
+        "severity": str(incident.severity or Incident.Severity.CRITICAL),
+        "startedAt": incident.started_at.isoformat() if incident.started_at else "",
+    }
+
+
+def analyze_incident_with_gemini(incident: Incident, user=None, force: bool = False) -> dict:
+    """
+    Performs Gemini-powered troubleshooting on a confirmed incident using ONLY verified,
+    credential-free facts. Never reads MonitorCredential, custom_headers, cookies, or query params.
+    Persists result on Incident and clearly separates verifiedFacts from aiSuggestions.
+    """
+    if not force and incident.ai_analysis_status == "completed" and incident.ai_analysis_json:
+        return incident.ai_analysis_json
+
+    workspace = incident.workspace
+    report_settings = get_or_create_report_settings(workspace)
+    verified_facts = _build_safe_incident_facts(incident)
+
+    if not report_settings.ai_incident_analysis_enabled:
+        payload = {
+            "status": "disabled",
+            "reason": "AI incident analysis is disabled in workspace settings.",
+            "verifiedFacts": verified_facts,
+            "aiSuggestions": None,
+            "source": "none",
+        }
+        incident.ai_analysis_status = "disabled"
+        incident.ai_analysis_json = payload
+        incident.save(update_fields=["ai_analysis_status", "ai_analysis_json"])
+        return payload
+
+    api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
+    if not api_key:
+        payload = {
+            "status": "unavailable",
+            "reason": "GEMINI_API_KEY is not configured on the Django server.",
+            "verifiedFacts": verified_facts,
+            "aiSuggestions": None,
+            "source": "none",
+        }
+        incident.ai_analysis_status = "unavailable"
+        incident.ai_analysis_json = payload
+        incident.save(update_fields=["ai_analysis_status", "ai_analysis_json"])
+        return payload
+
+    facts_json_str = json.dumps(verified_facts, sort_keys=True)
+    cache_key = hashlib.sha256(f"incident:{incident.workspace_id}:{facts_json_str}".encode("utf-8")).hexdigest()
+
+    if not force:
+        cached = AIUsageLog.objects.filter(workspace=workspace, cache_key=cache_key).order_by("-created_at").first()
+        if cached and cached.response_json:
+            payload = {
+                "status": "completed",
+                "cached": True,
+                "source": "gemini",
+                "model": cached.model_name,
+                "disclaimer": "AI suggestions are hypotheses based on verified monitor telemetry. Confirm before applying changes.",
+                "verifiedFacts": verified_facts,
+                "aiSuggestions": cached.response_json,
+            }
+            incident.ai_analysis_status = "completed"
+            incident.ai_analysis_json = payload
+            incident.ai_analyzed_at = timezone.now()
+            incident.save(update_fields=["ai_analysis_status", "ai_analysis_json", "ai_analyzed_at"])
+            return payload
+
+    month_start = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    used_count = AIUsageLog.objects.filter(workspace=workspace, created_at__gte=month_start, cached=False).count()
+    if used_count >= workspace.ai_monthly_quota:
+        payload = {
+            "status": "quota_exceeded",
+            "reason": "Workspace monthly AI analysis quota exceeded.",
+            "verifiedFacts": verified_facts,
+            "aiSuggestions": None,
+            "source": "none",
+        }
+        incident.ai_analysis_status = "quota_exceeded"
+        incident.ai_analysis_json = payload
+        incident.save(update_fields=["ai_analysis_status", "ai_analysis_json"])
+        return payload
+
+    try:
+        from google import genai
+
+        client = genai.Client(api_key=api_key)
+        prompt = (
+            "You are an SRE incident analyst. Analyze ONLY the verified telemetry facts below. "
+            "Do NOT invent facts not present in the payload. "
+            "Return strict JSON with keys: "
+            "possibleRootCause (string), "
+            "errorClassification (string), "
+            "recommendedSteps (string[]), "
+            "incidentSeverity (one of: 'critical', 'major', 'minor'). "
+            f"Verified facts JSON: {facts_json_str}"
+        )
+        resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        raw_text = (resp.text or "{}").strip()
+        raw_text = raw_text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        parsed = json.loads(raw_text)
+        if not isinstance(parsed, dict):
+            parsed = {}
+
+        severity_val = str(parsed.get("incidentSeverity") or incident.severity).lower()
+        if severity_val not in ("critical", "major", "minor"):
+            severity_val = incident.severity
+
+        suggestions = {
+            "possibleRootCause": redact_secrets(str(parsed.get("possibleRootCause") or "Unable to determine root cause from current telemetry."))[:500],
+            "errorClassification": redact_secrets(str(parsed.get("errorClassification") or verified_facts["errorClassification"]))[:160],
+            "recommendedSteps": [redact_secrets(str(s))[:240] for s in (parsed.get("recommendedSteps") or [])[:6]],
+            "incidentSeverity": severity_val,
+        }
+
+        AIUsageLog.objects.create(
+            workspace=workspace,
+            user=user,
+            cache_key=cache_key,
+            error_category=str(verified_facts["errorClassification"])[:64],
+            model_name="gemini-2.5-flash",
+            cached=False,
+            response_json=suggestions,
+        )
+
+        payload = {
+            "status": "completed",
+            "cached": False,
+            "source": "gemini",
+            "model": "gemini-2.5-flash",
+            "disclaimer": "AI suggestions are hypotheses based on verified monitor telemetry. Confirm before applying changes.",
+            "verifiedFacts": verified_facts,
+            "aiSuggestions": suggestions,
+        }
+        incident.ai_analysis_status = "completed"
+        incident.ai_analysis_json = payload
+        incident.ai_analyzed_at = timezone.now()
+        incident.save(update_fields=["ai_analysis_status", "ai_analysis_json", "ai_analyzed_at"])
+        return payload
+    except Exception as exc:
+        err_msg = redact_secrets(f"AI analysis failed ({type(exc).__name__}).")[:240]
+        payload = {
+            "status": "failed",
+            "reason": err_msg,
+            "verifiedFacts": verified_facts,
+            "aiSuggestions": None,
+            "source": "none",
+        }
+        incident.ai_analysis_status = "failed"
+        incident.ai_analysis_json = payload
+        incident.save(update_fields=["ai_analysis_status", "ai_analysis_json"])
+        return payload
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Daily & Weekly Telegram Reports
+# ---------------------------------------------------------------------------
+
+def get_or_create_report_settings(workspace: Workspace) -> WorkspaceReportSettings:
+    obj, _ = WorkspaceReportSettings.objects.get_or_create(
+        workspace=workspace,
+        defaults={
+            "daily_report_enabled": True,
+            "weekly_report_enabled": True,
+            "report_time": "08:00",
+            "timezone": "Asia/Kolkata",
+            "weekly_day": 0,  # Monday
+            "ai_incident_analysis_enabled": True,
+        },
+    )
+    return obj
+
+
+def _safe_zoneinfo(tz_name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name or "Asia/Kolkata")
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("Asia/Kolkata")
+
+
+def _parse_report_hhmm(report_time: str) -> tuple[int, int]:
+    try:
+        parts = str(report_time or "08:00").strip().split(":")
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h, m
+    except Exception:
+        pass
+    return 8, 0
+
+
+def is_report_due(
+    settings_obj: WorkspaceReportSettings,
+    report_type: str,
+    now_utc: datetime | None = None,
+) -> tuple[bool, str, datetime, datetime]:
+    """
+    Evaluates whether a daily or weekly report is due right now in the workspace's configured timezone.
+    Returns (is_due, period_key, window_start_utc, window_end_utc).
+    """
+    ref_utc = now_utc or timezone.now()
+    if ref_utc.tzinfo is None:
+        ref_utc = ref_utc.replace(tzinfo=dt_timezone.utc)
+
+    tz = _safe_zoneinfo(settings_obj.timezone)
+    local_now = ref_utc.astimezone(tz)
+    hour, minute = _parse_report_hhmm(settings_obj.report_time)
+
+    target_local = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+    if report_type == ReportRun.ReportType.DAILY:
+        period_key = f"daily:{local_now.strftime('%Y-%m-%d')}"
+        window_end_utc = target_local.astimezone(dt_timezone.utc)
+        window_start_utc = (target_local - timedelta(hours=24)).astimezone(dt_timezone.utc)
+        due = bool(settings_obj.daily_report_enabled) and local_now >= target_local
+        return due, period_key, window_start_utc, window_end_utc
+
+    # Weekly report
+    iso_year, iso_week, _ = local_now.isocalendar()
+    period_key = f"weekly:{iso_year}-W{iso_week:02d}"
+    window_end_utc = target_local.astimezone(dt_timezone.utc)
+    window_start_utc = (target_local - timedelta(days=7)).astimezone(dt_timezone.utc)
+    due = (
+        bool(settings_obj.weekly_report_enabled)
+        and local_now.weekday() == int(settings_obj.weekly_day)
+        and local_now >= target_local
+    )
+    return due, period_key, window_start_utc, window_end_utc
+
+
+def _incident_overlap_minutes(inc: Incident, window_start: datetime, window_end: datetime) -> int:
+    end_ref = inc.resolved_at or window_end
+    start = max(inc.started_at, window_start)
+    end = min(end_ref, window_end)
+    if end <= start:
+        return 0
+    return max(0, int((end - start).total_seconds() // 60))
+
+
+def build_period_stats(
+    workspace: Workspace,
+    window_start: datetime,
+    window_end: datetime,
+    tz_name: str = "Asia/Kolkata",
+) -> dict:
+    """Computes real DB monitoring statistics for [window_start, window_end)."""
+    monitors_qs = Monitor.objects.filter(workspace=workspace, is_active=True)
+    monitors = list(monitors_qs)
+    total_monitors = len(monitors)
+    online = sum(1 for m in monitors if m.status == Monitor.Status.ONLINE)
+    offline = sum(1 for m in monitors if m.status == Monitor.Status.OFFLINE)
+    degraded = sum(1 for m in monitors if m.status == Monitor.Status.DEGRADED)
+
+    checks_qs = MonitorCheck.objects.filter(
+        workspace=workspace,
+        checked_at__gte=window_start,
+        checked_at__lt=window_end,
+    )
+    total_checks = checks_qs.count()
+    healthy_checks = checks_qs.filter(status__in=[Monitor.Status.ONLINE, Monitor.Status.DEGRADED]).count()
+    uptime_pct = round((healthy_checks / total_checks) * 100.0, 2) if total_checks > 0 else None
+
+    window_minutes = max(1, (window_end - window_start).total_seconds() / 60.0)
+    expected_checks = sum(max(1, int(window_minutes / max(1, m.interval_minutes))) for m in monitors)
+    coverage_pct = min(100.0, round((total_checks / expected_checks) * 100.0, 2)) if expected_checks > 0 else 0.0
+
+    avg_resp = checks_qs.filter(response_time_ms__isnull=False).aggregate(avg=Avg("response_time_ms"))["avg"]
+    avg_response_ms = round(float(avg_resp), 1) if avg_resp is not None else None
+
+    # Incidents overlapping or active during the window
+    active_incidents_count = Incident.objects.filter(workspace=workspace).exclude(
+        status=Incident.Status.RESOLVED
+    ).count()
+    resolved_incidents_count = Incident.objects.filter(
+        workspace=workspace,
+        status=Incident.Status.RESOLVED,
+        resolved_at__gte=window_start,
+        resolved_at__lt=window_end,
+    ).count()
+
+    overlapping_incidents = Incident.objects.filter(
+        workspace=workspace,
+        started_at__lt=window_end,
+    ).exclude(resolved_at__lt=window_start)
+    downtime_minutes = sum(_incident_overlap_minutes(inc, window_start, window_end) for inc in overlapping_incidents)
+
+    # SSL and domain expiry warnings (<= 30 days)
+    ssl_warnings = list(
+        SSLCertificate.objects.filter(
+            workspace=workspace,
+            days_remaining__isnull=False,
+            days_remaining__lte=30,
+        )
+        .order_by("days_remaining")
+        .values("hostname", "days_remaining")[:5]
+    )
+    domain_warnings = list(
+        DomainExpiryRecord.objects.filter(
+            workspace=workspace,
+            days_remaining__isnull=False,
+            days_remaining__lte=30,
+        )
+        .order_by("days_remaining")
+        .values("domain", "days_remaining")[:5]
+    )
+
+    return {
+        "total_monitors": total_monitors,
+        "online": online,
+        "offline": offline,
+        "degraded": degraded,
+        "total_checks": total_checks,
+        "uptime_percent": uptime_pct,
+        "coverage_percent": coverage_pct,
+        "avg_response_ms": avg_response_ms,
+        "downtime_minutes": downtime_minutes,
+        "active_incidents": active_incidents_count,
+        "resolved_incidents": resolved_incidents_count,
+        "ssl_warnings": ssl_warnings,
+        "domain_warnings": domain_warnings,
+        "timezone": tz_name,
+    }
+
+
+def build_report_stats(
+    workspace: Workspace,
+    report_type: str,
+    window_start: datetime,
+    window_end: datetime,
+    tz_name: str = "Asia/Kolkata",
+) -> dict:
+    base = build_period_stats(workspace, window_start, window_end, tz_name=tz_name)
+    if report_type != ReportRun.ReportType.WEEKLY:
+        return base
+
+    # Previous week comparison
+    prev_start = window_start - timedelta(days=7)
+    prev_end = window_start
+    prev = build_period_stats(workspace, prev_start, prev_end, tz_name=tz_name)
+
+    uptime_delta = None
+    if base["uptime_percent"] is not None and prev["uptime_percent"] is not None:
+        uptime_delta = round(base["uptime_percent"] - prev["uptime_percent"], 2)
+
+    resp_delta = None
+    if base["avg_response_ms"] is not None and prev["avg_response_ms"] is not None:
+        resp_delta = round(base["avg_response_ms"] - prev["avg_response_ms"], 1)
+
+    downtime_delta = base["downtime_minutes"] - prev["downtime_minutes"]
+
+    # Day-by-day availability trend across the 7-day window in workspace timezone
+    tz = _safe_zoneinfo(tz_name)
+    availability_trends: list[dict] = []
+    for day_idx in range(7):
+        d_start = window_start + timedelta(days=day_idx)
+        d_end = min(window_end, d_start + timedelta(days=1))
+        d_qs = MonitorCheck.objects.filter(workspace=workspace, checked_at__gte=d_start, checked_at__lt=d_end)
+        d_total = d_qs.count()
+        d_ok = d_qs.filter(status__in=[Monitor.Status.ONLINE, Monitor.Status.DEGRADED]).count()
+        availability_trends.append(
+            {
+                "date": d_start.astimezone(tz).strftime("%Y-%m-%d"),
+                "uptime_percent": round((d_ok / d_total) * 100.0, 2) if d_total > 0 else None,
+                "total_checks": d_total,
+            }
+        )
+
+    # Top 5 slowest services
+    slowest_rows = (
+        MonitorCheck.objects.filter(
+            workspace=workspace,
+            checked_at__gte=window_start,
+            checked_at__lt=window_end,
+            response_time_ms__isnull=False,
+        )
+        .values("monitor_id", "monitor__name")
+        .annotate(avg_ms=Avg("response_time_ms"))
+        .order_by("-avg_ms")[:5]
+    )
+    slowest_services = [
+        {"name": row["monitor__name"], "avg_response_ms": round(float(row["avg_ms"]), 1)}
+        for row in slowest_rows
+    ]
+
+    return {
+        **base,
+        "previous_week": {
+            "uptime_percent": prev["uptime_percent"],
+            "avg_response_ms": prev["avg_response_ms"],
+            "downtime_minutes": prev["downtime_minutes"],
+            "resolved_incidents": prev["resolved_incidents"],
+        },
+        "comparison": {
+            "uptime_delta_percent": uptime_delta,
+            "avg_response_delta_ms": resp_delta,
+            "downtime_delta_minutes": downtime_delta,
+        },
+        "availability_trends": availability_trends,
+        "slowest_services": slowest_services,
+    }
+
+
+def _fmt_duration(minutes: int) -> str:
+    if minutes < 60:
+        return f"{minutes}m"
+    hours, rem = divmod(minutes, 60)
+    return f"{hours}h {rem}m" if rem else f"{hours}h"
+
+
+def format_report_telegram_message(
+    workspace: Workspace,
+    report_type: str,
+    stats: dict,
+    window_start: datetime,
+    window_end: datetime,
+    tz_name: str = "Asia/Kolkata",
+    is_test: bool = False,
+) -> str:
+    tz = _safe_zoneinfo(tz_name)
+    start_local = window_start.astimezone(tz)
+    end_local = window_end.astimezone(tz)
+    label = "Weekly" if report_type == ReportRun.ReportType.WEEKLY else "Daily"
+    prefix = f"[TEST] {label} Status Report" if is_test else f"{label} Status Report"
+
+    uptime_str = f"{stats['uptime_percent']:.2f}%" if stats.get("uptime_percent") is not None else "No checks recorded"
+    avg_ms_str = f"{stats['avg_response_ms']:.1f}ms" if stats.get("avg_response_ms") is not None else "N/A"
+    coverage_str = f"{stats['coverage_percent']:.1f}%"
+
+    lines = [
+        f"{prefix} — {workspace.name}",
+        f"Window: {start_local.strftime('%d %b %H:%M')} – {end_local.strftime('%d %b %Y %H:%M')} ({tz_name})",
+        "",
+        f"Services: {stats['total_monitors']} total ({stats['online']} online, {stats['offline']} offline, {stats['degraded']} degraded)",
+        f"Uptime: {uptime_str} (Coverage: {coverage_str}, Checks: {stats['total_checks']})",
+        f"Avg Response: {avg_ms_str}",
+        f"Downtime: {_fmt_duration(int(stats.get('downtime_minutes') or 0))}",
+        f"Incidents: {stats['active_incidents']} active, {stats['resolved_incidents']} resolved",
+    ]
+
+    ssl_warnings = stats.get("ssl_warnings") or []
+    dom_warnings = stats.get("domain_warnings") or []
+    if ssl_warnings or dom_warnings:
+        lines.append("")
+        lines.append("Expiry Warnings:")
+        for item in ssl_warnings:
+            lines.append(f"- SSL {item['hostname']}: {item['days_remaining']}d remaining")
+        for item in dom_warnings:
+            lines.append(f"- Domain {item['domain']}: {item['days_remaining']}d remaining")
+    else:
+        lines.append("Expiry Warnings: None (<=30d)")
+
+    if report_type == ReportRun.ReportType.WEEKLY:
+        comp = stats.get("comparison") or {}
+        u_delta = comp.get("uptime_delta_percent")
+        r_delta = comp.get("avg_response_delta_ms")
+        d_delta = comp.get("downtime_delta_minutes")
+        lines.append("")
+        lines.append("vs Previous Week:")
+        lines.append(
+            f"- Uptime: {f'{u_delta:+.2f}pp' if u_delta is not None else 'N/A'}"
+        )
+        lines.append(
+            f"- Avg Response: {f'{r_delta:+.1f}ms' if r_delta is not None else 'N/A'}"
+        )
+        lines.append(f"- Downtime: {d_delta:+d}m" if d_delta is not None else "- Downtime: N/A")
+
+        trends = stats.get("availability_trends") or []
+        if trends:
+            lines.append("")
+            lines.append("7-Day Trend:")
+            for day in trends:
+                u_day = f"{day['uptime_percent']:.1f}%" if day["uptime_percent"] is not None else "n/a"
+                lines.append(f"- {day['date']}: {u_day} ({day['total_checks']} checks)")
+
+        slowest = stats.get("slowest_services") or []
+        if slowest:
+            lines.append("")
+            lines.append("Slowest Services:")
+            for svc in slowest:
+                lines.append(f"- {svc['name']}: {svc['avg_response_ms']:.1f}ms")
+
+    return redact_secrets("\n".join(lines))[:3800]
+
+
+def generate_and_deliver_report(
+    workspace: Workspace,
+    report_type: str,
+    period_key: str | None = None,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+    trigger_source: str = ReportRun.TriggerSource.SCHEDULED,
+) -> ReportRun:
+    """
+    Atomically generates and delivers a daily or weekly report via Telegram (and in-app summary).
+    Uses unique idempotency_key on scheduled runs to guarantee zero duplicates under retries or concurrency.
+    """
+    now = timezone.now()
+    settings_obj = get_or_create_report_settings(workspace)
+    tz_name = settings_obj.timezone or "Asia/Kolkata"
+
+    if window_end is None:
+        window_end = now
+    if window_start is None:
+        window_start = window_end - (timedelta(days=7) if report_type == ReportRun.ReportType.WEEKLY else timedelta(hours=24))
+    if not period_key:
+        if trigger_source == ReportRun.TriggerSource.TEST:
+            period_key = f"test:{report_type}:{now.strftime('%Y-%m-%d-%H%M%S')}"
+        else:
+            _, period_key, _, _ = is_report_due(settings_obj, report_type, now_utc=now)
+
+    if trigger_source == ReportRun.TriggerSource.TEST:
+        idem_key = f"{workspace.id}:{period_key}:{uuid.uuid4().hex[:8]}"
+    else:
+        idem_key = f"{workspace.id}:{period_key}"
+
+    # Fast-path idempotency check for scheduled runs
+    if trigger_source == ReportRun.TriggerSource.SCHEDULED:
+        existing = ReportRun.objects.filter(idempotency_key=idem_key).first()
+        if existing and existing.status in (ReportRun.RunStatus.SENT, ReportRun.RunStatus.PENDING):
+            return existing
+        if existing and existing.status == ReportRun.RunStatus.FAILED:
+            run = existing
+        else:
+            try:
+                run = ReportRun.objects.create(
+                    workspace=workspace,
+                    report_type=report_type,
+                    trigger_source=trigger_source,
+                    period_key=period_key,
+                    idempotency_key=idem_key,
+                    window_start=window_start,
+                    window_end=window_end,
+                    status=ReportRun.RunStatus.PENDING,
+                )
+            except IntegrityError:
+                return ReportRun.objects.get(idempotency_key=idem_key)
+    else:
+        run = ReportRun.objects.create(
+            workspace=workspace,
+            report_type=report_type,
+            trigger_source=trigger_source,
+            period_key=period_key,
+            idempotency_key=idem_key,
+            window_start=window_start,
+            window_end=window_end,
+            status=ReportRun.RunStatus.PENDING,
+        )
+
+    stats = build_report_stats(workspace, report_type, window_start, window_end, tz_name=tz_name)
+    message_text = format_report_telegram_message(
+        workspace,
+        report_type,
+        stats,
+        window_start,
+        window_end,
+        tz_name=tz_name,
+        is_test=(trigger_source == ReportRun.TriggerSource.TEST),
+    )
+
+    run.stats_json = stats
+    run.message_text = message_text
+    run.attempts += 1
+
+    # Record deduplicated in-app summary notification on scheduled runs
+    if trigger_source == ReportRun.TriggerSource.SCHEDULED:
+        in_app_key = f"in_app:report:{run.idempotency_key}"[:200]
+        try:
+            Notification.objects.get_or_create(
+                idempotency_key=in_app_key,
+                defaults={
+                    "workspace": workspace,
+                    "monitor": None,
+                    "notification_type": Notification.Type.SUMMARY,
+                    "channel": NotificationChannel.ChannelType.IN_APP,
+                    "title": f"{'Weekly' if report_type == 'weekly' else 'Daily'} Status Report",
+                    "message": redact_secrets(message_text)[:1000],
+                    "dedupe_key": f"report:{period_key}"[:180],
+                    "delivery_status": Notification.DeliveryStatus.SENT,
+                    "delivered": True,
+                    "attempts": 1,
+                    "last_attempt_at": now,
+                    "delivered_at": now,
+                },
+            )
+        except IntegrityError:
+            pass
+
+    # Check if Telegram is enabled & has a workspace-safe recipient
+    if not _is_channel_enabled(workspace, NotificationChannel.ChannelType.TELEGRAM):
+        run.status = ReportRun.RunStatus.SKIPPED
+        run.delivery_error = "Telegram notifications are disabled for this workspace."
+        run.save(update_fields=["stats_json", "message_text", "attempts", "status", "delivery_error"])
+        return run
+
+    tg_chat, _src, reason = resolve_telegram_recipient(workspace)
+    if not tg_chat:
+        run.status = ReportRun.RunStatus.SKIPPED
+        run.delivery_error = redact_secrets(reason)[:300]
+        run.save(update_fields=["stats_json", "message_text", "attempts", "status", "delivery_error"])
+        return run
+
+    notif_idem = (
+        f"telegram:report:{run.idempotency_key}"[:200]
+        if trigger_source == ReportRun.TriggerSource.SCHEDULED
+        else f"telegram:report-test:{uuid.uuid4().hex[:16]}"
+    )
+    notif = run.notification
+    if notif is None:
+        notif = Notification.objects.create(
+            workspace=workspace,
+            monitor=None,
+            notification_type=Notification.Type.SUMMARY,
+            channel=NotificationChannel.ChannelType.TELEGRAM,
+            title=f"{'[TEST] ' if trigger_source == ReportRun.TriggerSource.TEST else ''}{'Weekly' if report_type == 'weekly' else 'Daily'} Status Report",
+            message=message_text,
+            dedupe_key=f"report:{period_key}"[:180],
+            idempotency_key=notif_idem,
+            delivery_status=Notification.DeliveryStatus.PENDING,
+            delivered=False,
+        )
+        run.notification = notif
+    else:
+        notif.message = message_text
+        notif.save(update_fields=["message"])
+
+    dispatch_notification(notif)
+
+    if notif.delivery_status == Notification.DeliveryStatus.SENT and notif.delivered:
+        run.status = ReportRun.RunStatus.SENT
+        run.delivered_at = notif.delivered_at or timezone.now()
+        run.delivery_error = ""
+    else:
+        run.status = ReportRun.RunStatus.FAILED
+        run.delivery_error = redact_secrets(notif.delivery_error or "Telegram delivery failed.")[:300]
+
+    run.save(
+        update_fields=[
+            "stats_json",
+            "message_text",
+            "attempts",
+            "notification",
+            "status",
+            "delivered_at",
+            "delivery_error",
+        ]
+    )
+    return run
+
+
+def run_due_reports_for_all_workspaces(now_utc: datetime | None = None) -> dict:
+    """Evaluates daily & weekly report schedules across all workspaces and delivers due reports idempotently."""
+    ref_utc = now_utc or timezone.now()
+    summary = {"checked": 0, "sent": 0, "failed": 0, "skipped": 0, "duplicates_prevented": 0}
+
+    for workspace in Workspace.objects.all().iterator():
+        settings_obj = get_or_create_report_settings(workspace)
+        for report_type in (ReportRun.ReportType.DAILY, ReportRun.ReportType.WEEKLY):
+            summary["checked"] += 1
+            due, period_key, win_start, win_end = is_report_due(settings_obj, report_type, now_utc=ref_utc)
+            if not due:
+                continue
+
+            idem_key = f"{workspace.id}:{period_key}"
+            existing = ReportRun.objects.filter(idempotency_key=idem_key).first()
+            if existing and existing.status in (ReportRun.RunStatus.SENT, ReportRun.RunStatus.PENDING):
+                summary["duplicates_prevented"] += 1
+                continue
+
+            run = generate_and_deliver_report(
+                workspace=workspace,
+                report_type=report_type,
+                period_key=period_key,
+                window_start=win_start,
+                window_end=win_end,
+                trigger_source=ReportRun.TriggerSource.SCHEDULED,
+            )
+            if run.status == ReportRun.RunStatus.SENT:
+                summary["sent"] += 1
+            elif run.status == ReportRun.RunStatus.FAILED:
+                summary["failed"] += 1
+            elif run.status == ReportRun.RunStatus.SKIPPED:
+                summary["skipped"] += 1
+
+    return summary
+

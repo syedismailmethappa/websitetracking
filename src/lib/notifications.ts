@@ -5,6 +5,11 @@ import type {
   NotificationDeliveryStatus,
   NotificationItem,
   NotificationType,
+  ReportRun,
+  ReportRunStatus,
+  ReportSettings,
+  ReportSettingsResponse,
+  ReportType,
   WorkspaceRole,
 } from '../types';
 import { ApiError, apiRequest } from './api';
@@ -252,4 +257,130 @@ export async function markNotificationRead(
     }
   );
   return mapApiNotification(payload);
+}
+
+export interface ApiReportSettingsPayload {
+  daily_report_enabled: boolean;
+  weekly_report_enabled: boolean;
+  report_time: string;
+  timezone: string;
+  weekly_day: number;
+  ai_incident_analysis_enabled: boolean;
+  updated_at?: string | null;
+}
+
+export interface ApiReportRunPayload {
+  id: string;
+  report_type: ReportType;
+  trigger_source: 'scheduled' | 'test';
+  period_key: string;
+  window_start: string;
+  window_end: string;
+  status: ReportRunStatus;
+  stats_json?: Record<string, unknown>;
+  delivery_error?: string;
+  attempts?: number;
+  created_at: string;
+  delivered_at?: string | null;
+}
+
+export interface ApiReportSettingsResponse {
+  settings: ApiReportSettingsPayload;
+  gemini_configured: boolean;
+  telegram_configured: boolean;
+  can_manage: boolean;
+  recent_reports: ApiReportRunPayload[];
+}
+
+export function mapApiReportSettings(raw: ApiReportSettingsPayload): ReportSettings {
+  return {
+    dailyReportEnabled: Boolean(raw.daily_report_enabled),
+    weeklyReportEnabled: Boolean(raw.weekly_report_enabled),
+    reportTime: raw.report_time || '08:00',
+    timezone: raw.timezone || 'Asia/Kolkata',
+    weeklyDay: typeof raw.weekly_day === 'number' ? raw.weekly_day : 0,
+    aiIncidentAnalysisEnabled: Boolean(raw.ai_incident_analysis_enabled),
+    updatedAt: raw.updated_at ?? null,
+  };
+}
+
+export function mapApiReportRun(raw: ApiReportRunPayload): ReportRun {
+  return {
+    id: raw.id,
+    reportType: raw.report_type,
+    triggerSource: raw.trigger_source,
+    periodKey: raw.period_key,
+    windowStart: raw.window_start,
+    windowEnd: raw.window_end,
+    status: raw.status,
+    stats: raw.stats_json ?? {},
+    deliveryError: sanitizeDisplayError(raw.delivery_error || ''),
+    attempts: typeof raw.attempts === 'number' ? raw.attempts : 0,
+    createdAt: raw.created_at,
+    deliveredAt: raw.delivered_at ?? null,
+  };
+}
+
+export async function fetchReportSettings(
+  workspaceId?: string | null,
+  requestFn: ApiRequestFn = apiRequest
+): Promise<ReportSettingsResponse> {
+  const data = await requestFn<ApiReportSettingsResponse>('/api/v1/notifications/report-settings/', {
+    workspaceId,
+  });
+  return {
+    settings: mapApiReportSettings(data.settings),
+    geminiConfigured: Boolean(data.gemini_configured),
+    telegramConfigured: Boolean(data.telegram_configured),
+    canManage: Boolean(data.can_manage),
+    recentReports: (data.recent_reports ?? []).map(mapApiReportRun),
+  };
+}
+
+export async function updateReportSettings(
+  patch: Partial<ReportSettings>,
+  workspaceId?: string | null,
+  requestFn: ApiRequestFn = apiRequest
+): Promise<ReportSettingsResponse> {
+  const body: Partial<ApiReportSettingsPayload> = {};
+  if (patch.dailyReportEnabled !== undefined) body.daily_report_enabled = patch.dailyReportEnabled;
+  if (patch.weeklyReportEnabled !== undefined) body.weekly_report_enabled = patch.weeklyReportEnabled;
+  if (patch.reportTime !== undefined) body.report_time = patch.reportTime;
+  if (patch.timezone !== undefined) body.timezone = patch.timezone;
+  if (patch.weeklyDay !== undefined) body.weekly_day = patch.weeklyDay;
+  if (patch.aiIncidentAnalysisEnabled !== undefined) {
+    body.ai_incident_analysis_enabled = patch.aiIncidentAnalysisEnabled;
+  }
+  const data = await requestFn<ApiReportSettingsResponse>('/api/v1/notifications/report-settings/', {
+    method: 'PATCH',
+    workspaceId,
+    body: JSON.stringify(body),
+  });
+  return {
+    settings: mapApiReportSettings(data.settings),
+    geminiConfigured: Boolean(data.gemini_configured),
+    telegramConfigured: Boolean(data.telegram_configured),
+    canManage: Boolean(data.can_manage),
+    recentReports: (data.recent_reports ?? []).map(mapApiReportRun),
+  };
+}
+
+export async function sendTestReport(
+  reportType: ReportType,
+  workspaceId?: string | null,
+  requestFn: ApiRequestFn = apiRequest
+): Promise<ReportRun> {
+  const payload = await requestFn<ApiReportRunPayload>('/api/v1/notifications/reports/test/', {
+    method: 'POST',
+    workspaceId,
+    body: JSON.stringify({ report_type: reportType }),
+  });
+  const mapped = mapApiReportRun(payload);
+  if (mapped.status !== 'sent' || !mapped.deliveredAt) {
+    throw new ApiError(
+      mapped.status === 'skipped' ? 503 : 502,
+      mapped.deliveryError || 'Report delivery was not confirmed by Telegram.'
+    );
+  }
+  return mapped;
 }
