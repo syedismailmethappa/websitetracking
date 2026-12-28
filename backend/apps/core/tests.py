@@ -1062,6 +1062,45 @@ class ScheduledReportsAndAIIncidentTests(TestCase):
             for call in mock_post.call_args_list:
                 self.assertNotIn("Foreign WS B Monitor", call.kwargs["json"]["text"])
 
+            # Direct duplicate scheduled call (including IntegrityError race fallback) returns existing run safely
+            from django.db import IntegrityError
+            from apps.core.services import generate_and_deliver_report
+
+            sent_run = ReportRun.objects.filter(workspace=self.ws_a, report_type="daily").first()
+            skipped_run = ReportRun.objects.filter(workspace=self.ws_b, report_type="daily").first()
+            self.assertIsNotNone(sent_run)
+            self.assertIsNotNone(skipped_run)
+            with patch("apps.core.services.httpx.post") as dup_post:
+                dup_sent = generate_and_deliver_report(
+                    workspace=self.ws_a,
+                    report_type="daily",
+                    period_key=sent_run.period_key,
+                    window_start=start_7d,
+                    window_end=end_utc,
+                )
+                dup_skipped = generate_and_deliver_report(
+                    workspace=self.ws_b,
+                    report_type="daily",
+                    period_key=skipped_run.period_key,
+                    window_start=start_7d,
+                    window_end=end_utc,
+                )
+                with patch(
+                    "apps.core.services.ReportRun.objects.get_or_create",
+                    side_effect=IntegrityError("UNIQUE constraint failed: pw_report_runs.idempotency_key"),
+                ):
+                    race_run = generate_and_deliver_report(
+                        workspace=self.ws_a,
+                        report_type="daily",
+                        period_key=sent_run.period_key,
+                        window_start=start_7d,
+                        window_end=end_utc,
+                    )
+            self.assertEqual(dup_sent.id, sent_run.id)
+            self.assertEqual(dup_skipped.id, skipped_run.id)
+            self.assertEqual(race_run.id, sent_run.id)
+            self.assertEqual(dup_post.call_count, 0)
+
     def test_failed_telegram_delivery_sanitized_and_test_report_rbac(self):
         from django.test import override_settings
 
@@ -1257,7 +1296,7 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
             description="Public service status.",
             logo_label="Acme",
             accent_color="#22D3EE",
-            theme=StatusPage.Theme.DARK,
+            theme="dark",
             is_public=False,
         )
         StatusPageComponent.objects.create(
@@ -1332,7 +1371,7 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
             description="No downtime expected.",
             starts_at=now + timedelta(hours=2),
             ends_at=now + timedelta(hours=3),
-            status=self.MaintenanceWindow.Status.SCHEDULED,
+            status="scheduled",
             is_public=True,
         )
         mw_pub.affected_monitors.add(self.mon_public)

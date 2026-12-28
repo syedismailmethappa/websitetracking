@@ -1594,27 +1594,40 @@ def generate_and_deliver_report(
     else:
         idem_key = f"{workspace.id}:{period_key}"
 
-    # Fast-path idempotency check for scheduled runs
+    # Concurrency-safe idempotent claim for scheduled runs inside an inner savepoint
+    # so an IntegrityError never poisons an enclosing transaction (PostgreSQL / TestCase).
+    # External Telegram delivery always executes outside this transaction.
     if trigger_source == ReportRun.TriggerSource.SCHEDULED:
-        existing = ReportRun.objects.filter(idempotency_key=idem_key).first()
-        if existing and existing.status in (ReportRun.RunStatus.SENT, ReportRun.RunStatus.PENDING):
-            return existing
-        if existing and existing.status == ReportRun.RunStatus.FAILED:
-            run = existing
-        else:
-            try:
-                run = ReportRun.objects.create(
-                    workspace=workspace,
-                    report_type=report_type,
-                    trigger_source=trigger_source,
-                    period_key=period_key,
+        try:
+            with transaction.atomic():
+                run, created = ReportRun.objects.get_or_create(
                     idempotency_key=idem_key,
-                    window_start=window_start,
-                    window_end=window_end,
-                    status=ReportRun.RunStatus.PENDING,
+                    defaults={
+                        "workspace": workspace,
+                        "report_type": report_type,
+                        "trigger_source": trigger_source,
+                        "period_key": period_key,
+                        "window_start": window_start,
+                        "window_end": window_end,
+                        "status": ReportRun.RunStatus.PENDING,
+                    },
                 )
-            except IntegrityError:
-                return ReportRun.objects.get(idempotency_key=idem_key)
+        except IntegrityError:
+            return ReportRun.objects.get(idempotency_key=idem_key, workspace=workspace)
+
+        if not created:
+            if run.status == ReportRun.RunStatus.FAILED:
+                claimed = ReportRun.objects.filter(
+                    pk=run.pk,
+                    workspace=workspace,
+                    status=ReportRun.RunStatus.FAILED,
+                ).update(status=ReportRun.RunStatus.PENDING)
+                if not claimed:
+                    run.refresh_from_db()
+                    return run
+                run.status = ReportRun.RunStatus.PENDING
+            else:
+                return run
     else:
         run = ReportRun.objects.create(
             workspace=workspace,
