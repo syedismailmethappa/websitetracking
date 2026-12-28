@@ -1,190 +1,240 @@
+import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { AlertTriangle, Calendar, CheckCircle2, XCircle } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, RefreshCw, SearchX } from 'lucide-react';
 import { BrandMark } from '../../components/common/BrandMark';
-import { IncidentStatusText, MonitorStatusText } from '../../components/common/StatusText';
-import { DEMO_INCIDENTS, DEMO_MAINTENANCE, DEMO_STATUS_PAGE } from '../../lib/demoData';
-import { formatIST } from '../../lib/utils';
+import { PublicStatusView } from '../../components/status/PublicStatusView';
 import { useAuth } from '../../contexts/AuthContext';
+import { useTheme } from '../../contexts/ThemeContext';
+import { DEMO_INCIDENTS, DEMO_MAINTENANCE, DEMO_STATUS_PAGE } from '../../lib/demoData';
+import { IS_API_CONFIGURED } from '../../lib/api';
+import { fetchPublicStatusPage } from '../../lib/statusPages';
+import { formatIST } from '../../lib/utils';
+import type { PublicOverallStatus, PublicStatusPayload } from '../../types';
+
+function buildPreviewPayload(slug?: string): PublicStatusPayload {
+  const nowIso = new Date().toISOString();
+  const components = DEMO_STATUS_PAGE.components.map((comp, idx) => {
+    const mappedStatus =
+      comp.status === 'online'
+        ? 'operational'
+        : comp.status === 'degraded'
+        ? 'degraded'
+        : comp.status === 'offline'
+        ? 'major_outage'
+        : 'insufficient_data';
+
+    const dailyBars90d = comp.dailyBars.map((bar) => ({
+      date: bar.date,
+      status: bar.status,
+      uptimePercent:
+        bar.status === 'unknown'
+          ? null
+          : bar.status === 'up'
+          ? 100
+          : bar.status === 'degraded'
+          ? 96.5
+          : 40,
+      checks: bar.status === 'unknown' ? 0 : 288,
+    }));
+
+    const known90 = dailyBars90d.filter((b) => b.checks > 0);
+    const known30 = dailyBars90d.slice(-30).filter((b) => b.checks > 0);
+
+    return {
+      id: comp.id,
+      name: comp.name,
+      description: comp.description,
+      groupName: idx < 2 ? 'Core Services' : 'Edge & Delivery',
+      sortOrder: idx,
+      status: mappedStatus as PublicStatusPayload['components'][number]['status'],
+      uptime30d: comp.uptime90d,
+      coverage30d: known30.length ? Number(((known30.length / 30) * 100).toFixed(1)) : 0,
+      uptime90d: comp.uptime90d,
+      coverage90d: known90.length ? Number(((known90.length / 90) * 100).toFixed(1)) : 0,
+      avgResponseMs: comp.status === 'degraded' ? 1180 : comp.status === 'offline' ? null : 210,
+      lastResponseMs: comp.status === 'degraded' ? 1180 : comp.status === 'offline' ? null : 196,
+      hasSufficientData: known90.length > 0,
+      lastCheckedAt: nowIso,
+      dailyBars90d,
+    };
+  });
+
+  const overallStatus: PublicOverallStatus = components.some((c) => c.status === 'major_outage')
+    ? 'partial_outage'
+    : components.some((c) => c.status === 'degraded')
+    ? 'degraded'
+    : 'operational';
+
+  const toPublicIncident = (inc: (typeof DEMO_INCIDENTS)[number]) => ({
+    id: inc.id,
+    componentName: inc.monitorName,
+    title: inc.title,
+    status: inc.status,
+    severity: inc.severity,
+    summary: inc.resolutionNotes || 'Public demonstration incident entry.',
+    startedAt: inc.startedAt,
+    resolvedAt: inc.resolvedAt,
+    durationMinutes: inc.durationMinutes,
+    updates: inc.updates.map((u) => ({
+      id: u.id,
+      status: u.status,
+      message: u.message,
+      createdAt: u.createdAt,
+    })),
+  });
+
+  return {
+    slug: slug || DEMO_STATUS_PAGE.slug,
+    title: DEMO_STATUS_PAGE.title,
+    description: DEMO_STATUS_PAGE.description,
+    logoLabel: DEMO_STATUS_PAGE.logoLabel,
+    logoUrl: '',
+    accentColor: '#6366F1',
+    brandBgColor: '',
+    theme: DEMO_STATUS_PAGE.theme,
+    isPublic: true,
+    overallStatus,
+    lastUpdatedAt: nowIso,
+    lastUpdatedIst: formatIST(nowIso),
+    components,
+    activeIncidents: DEMO_INCIDENTS.filter((i) => i.status !== 'resolved').map(toPublicIncident),
+    resolvedIncidents: DEMO_INCIDENTS.filter((i) => i.status === 'resolved').map(toPublicIncident),
+    maintenanceWindows: DEMO_MAINTENANCE.map((mw) => ({
+      id: mw.id,
+      title: mw.title,
+      description: mw.description,
+      startsAt: mw.startsAt,
+      endsAt: mw.endsAt,
+      status: mw.status,
+    })),
+  };
+}
 
 export function PublicStatusPage() {
-  const { slug } = useParams();
+  const { slug = '' } = useParams();
   const { mode } = useAuth();
-  const page = DEMO_STATUS_PAGE;
-  const activeIncidents = DEMO_INCIDENTS.filter((i) => i.status !== 'resolved');
-  const resolvedIncidents = DEMO_INCIDENTS.filter((i) => i.status === 'resolved');
+  const { theme, toggleTheme } = useTheme();
 
-  const hasOffline = page.components.some((c) => c.status === 'offline');
-  const hasDegraded = page.components.some((c) => c.status === 'degraded');
+  const normalizedSlug = slug.trim().toLowerCase();
+  const query = useQuery({
+    queryKey: ['public-status', normalizedSlug],
+    queryFn: () => fetchPublicStatusPage(normalizedSlug),
+    enabled: Boolean(normalizedSlug) && IS_API_CONFIGURED,
+    retry: false,
+    refetchInterval: 60_000,
+    staleTime: 15_000,
+  });
 
-  const overallBanner = hasOffline
-    ? {
-        label: 'Partial System Outage',
-        sub: 'One or more public components are currently unavailable.',
-        cls: 'border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-800 dark:text-red-200',
-        Icon: XCircle,
-      }
-    : hasDegraded
-    ? {
-        label: 'Degraded Performance',
-        sub: 'Some components are experiencing elevated latency.',
-        cls: 'border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200',
-        Icon: AlertTriangle,
-      }
-    : {
-        label: 'All Systems Operational',
-        sub: 'Every monitored public component is responding normally.',
-        cls: 'border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-200',
-        Icon: CheckCircle2,
-      };
+  const previewPayload = useMemo(() => buildPreviewPayload(normalizedSlug), [normalizedSlug]);
 
-  const BannerIcon = overallBanner.Icon;
-
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] text-slate-900 dark:text-slate-100">
-      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424]">
-        <div className="max-w-4xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <BrandMark className="w-6 h-6 shrink-0" />
-            <span className="font-semibold text-sm sm:text-base truncate">{page.logoLabel} Status</span>
-          </div>
-          <Link to="/" className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
-            Powered by PulseWatch AI
+  if (!normalizedSlug) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+          <BrandMark className="w-8 h-8 mx-auto" />
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+            Invalid status page URL
+          </h1>
+          <p className="text-sm text-slate-500">
+            No status page slug was provided in this address.
+          </p>
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+          >
+            Return home
           </Link>
         </div>
-      </header>
+      </div>
+    );
+  }
 
-      <main className="max-w-4xl mx-auto px-5 py-10 space-y-8">
-        {mode === 'preview' && (
-          <p className="text-xs text-amber-700 dark:text-amber-300">
-            Demonstration status page for slug <span className="font-mono-tabular">/status/{slug || page.slug}</span>. Connect Django for live public availability feeds.
+  // If the backend API is not configured, show clearly labeled Preview Mode demo data
+  if (!IS_API_CONFIGURED && mode === 'preview') {
+    return (
+      <PublicStatusView
+        payload={previewPayload}
+        isPreviewBanner
+        previewNotice={`Preview Mode sample for /status/${normalizedSlug}. Connect the Django backend (VITE_API_ORIGIN) to display live public monitoring data.`}
+        onToggleTheme={toggleTheme}
+        currentTheme={theme}
+      />
+    );
+  }
+
+  if (query.isLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] text-slate-900 dark:text-slate-100">
+        <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424]">
+          <div className="max-w-4xl mx-auto px-5 h-16 flex items-center gap-2.5">
+            <BrandMark className="w-6 h-6 shrink-0" />
+            <div className="h-4 w-36 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
+          </div>
+        </header>
+        <main className="max-w-4xl mx-auto px-5 py-10 space-y-6">
+          <div className="h-20 rounded-xl bg-slate-200/80 dark:bg-slate-800/60 animate-pulse" />
+          <div className="h-64 rounded-xl bg-slate-200/80 dark:bg-slate-800/60 animate-pulse" />
+        </main>
+      </div>
+    );
+  }
+
+  if (query.data?.status === 200 && query.data.data) {
+    return (
+      <PublicStatusView
+        payload={query.data.data}
+        onToggleTheme={toggleTheme}
+        currentTheme={theme}
+      />
+    );
+  }
+
+  // Honest 404 for unknown or unpublished status pages (never substitute demo data)
+  if (query.data?.status === 404) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+          <SearchX className="w-8 h-8 mx-auto text-slate-400" aria-hidden="true" />
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+            Status page not found
+          </h1>
+          <p className="text-sm text-slate-500">
+            The status page <span className="font-mono-tabular">/status/{normalizedSlug}</span> does not exist or has not been published yet.
           </p>
-        )}
-
-        <div className={`rounded-xl border p-5 flex items-start gap-3 ${overallBanner.cls}`}>
-          <BannerIcon className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-          <div>
-            <h1 className="text-lg font-semibold">{overallBanner.label}</h1>
-            <p className="text-sm opacity-90 mt-0.5">{overallBanner.sub}</p>
-          </div>
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+          >
+            Back to PulseWatch AI
+          </Link>
         </div>
+      </div>
+    );
+  }
 
-        {/* Components with 90-day uptime bars */}
-        <section className="space-y-4">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Service Components</h2>
-            <span className="text-xs text-slate-500">90-day daily availability</span>
-          </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] divide-y divide-slate-200 dark:divide-slate-800">
-            {page.components.map((comp) => (
-              <div key={comp.id} className="p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-900 dark:text-white">{comp.name}</p>
-                    <p className="text-xs text-slate-500">{comp.description}</p>
-                  </div>
-                  <div className="flex items-center gap-4">
-                    <span className="font-mono-tabular text-xs text-slate-500">
-                      {comp.uptime90d !== null ? `${comp.uptime90d.toFixed(2)}%` : 'Unknown'}
-                    </span>
-                    <MonitorStatusText status={comp.status} />
-                  </div>
-                </div>
-                <div className="grid grid-cols-[repeat(30,minmax(0,1fr))] sm:grid-cols-[repeat(90,minmax(0,1fr))] gap-[2px]" aria-label={`${comp.name} 90 day uptime history`}>
-                  {comp.dailyBars.map((bar) => (
-                    <div
-                      key={bar.date}
-                      title={`${bar.date}: ${bar.status}`}
-                      className={
-                        bar.status === 'up'
-                          ? 'h-6 rounded-[2px] bg-[#22C55E]/85'
-                          : bar.status === 'degraded'
-                          ? 'h-6 rounded-[2px] bg-[#F59E0B]'
-                          : bar.status === 'down'
-                          ? 'h-6 rounded-[2px] bg-[#EF4444]'
-                          : 'h-6 rounded-[2px] bg-slate-200 dark:bg-slate-700/60'
-                      }
-                    />
-                  ))}
-                </div>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>90 days ago</span>
-                  <span>Unobserved periods shown in slate</span>
-                  <span>Today</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+  // Rate limit or backend error
+  const errorText =
+    query.data?.error ||
+    (query.error instanceof Error ? query.error.message : 'Unable to reach the status page service.');
 
-        {/* Active Incidents */}
-        <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Active Incidents</h2>
-          {activeIncidents.length === 0 ? (
-            <p className="text-sm text-slate-500">No active incidents reported.</p>
-          ) : (
-            <div className="space-y-3">
-              {activeIncidents.map((inc) => (
-                <div key={inc.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {inc.monitorName} — {inc.title}
-                    </h3>
-                    <IncidentStatusText status={inc.status} />
-                  </div>
-                  <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">
-                    Started {formatIST(inc.startedAt)}
-                  </p>
-                  <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-                    {inc.updates.map((upd) => (
-                      <div key={upd.id} className="text-xs text-slate-600 dark:text-slate-300">
-                        <span className="font-medium capitalize">{upd.status}:</span> {upd.message}
-                        <span className="block text-[11px] text-slate-400 mt-0.5">{formatIST(upd.createdAt)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Planned Maintenance */}
-        <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Planned Maintenance</h2>
-          {DEMO_MAINTENANCE.map((mw) => (
-            <div key={mw.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 flex items-start gap-3">
-              <Calendar className="w-4 h-4 text-cyan-600 dark:text-[#22D3EE] shrink-0 mt-0.5" aria-hidden="true" />
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{mw.title}</h3>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">{mw.description}</p>
-                <p className="mt-2 text-xs font-mono-tabular text-slate-500">
-                  {formatIST(mw.startsAt)} — {formatIST(mw.endsAt)}
-                </p>
-              </div>
-            </div>
-          ))}
-        </section>
-
-        {/* Past Incidents */}
-        <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Historical Incidents</h2>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
-            {resolvedIncidents.map((inc) => (
-              <div key={inc.id} className="py-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    {inc.monitorName} — {inc.title}
-                  </p>
-                  <IncidentStatusText status={inc.status} />
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  Resolved {formatIST(inc.resolvedAt)} · Duration {inc.durationMinutes} min
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      </main>
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
+      <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+        <AlertTriangle className="w-8 h-8 mx-auto text-amber-500" aria-hidden="true" />
+        <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+          {query.data?.status === 429 ? 'Rate limit reached' : 'Unable to load status page'}
+        </h1>
+        <p className="text-sm text-slate-500">{errorText}</p>
+        <button
+          type="button"
+          onClick={() => query.refetch()}
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+          Try again
+        </button>
+      </div>
     </div>
   );
 }

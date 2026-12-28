@@ -1185,4 +1185,393 @@ class ScheduledReportsAndAIIncidentTests(TestCase):
             self.assertEqual(ok.json()["duplicates_prevented"], 2)
 
 
+class StatusPagesAndPublicIncidentsTests(TestCase):
+    def setUp(self):
+        from apps.core.models import (
+            MaintenanceWindow,
+            MonitorCredential,
+            StatusPage,
+            StatusPageComponent,
+        )
 
+        self.client = APIClient()
+        self.owner_a = User.objects.create_user(
+            email="sp-owner-a@example.com", password="StrongPassword123!", full_name="Owner A"
+        )
+        self.member_a = User.objects.create_user(
+            email="sp-member-a@example.com", password="StrongPassword123!", full_name="Member A"
+        )
+        self.owner_b = User.objects.create_user(
+            email="sp-owner-b@example.com", password="StrongPassword123!", full_name="Owner B"
+        )
+
+        self.ws_a = Workspace.objects.create(
+            name="Status WS A", slug="status-ws-a", monitor_limit=10, status_page_limit=1
+        )
+        self.ws_b = Workspace.objects.create(
+            name="Status WS B", slug="status-ws-b", monitor_limit=10, status_page_limit=2
+        )
+        WorkspaceMember.objects.create(
+            workspace=self.ws_a, user=self.owner_a, role=WorkspaceMember.Role.OWNER
+        )
+        WorkspaceMember.objects.create(
+            workspace=self.ws_a, user=self.member_a, role=WorkspaceMember.Role.MEMBER
+        )
+        WorkspaceMember.objects.create(
+            workspace=self.ws_b, user=self.owner_b, role=WorkspaceMember.Role.OWNER
+        )
+
+        self.mon_public = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Public API Internal Name",
+            url="https://internal-secret.10.20.30.40.example.com/private/health?token=TOP_SECRET_Q",
+            monitor_type=Monitor.Type.API,
+            status=Monitor.Status.PENDING,
+            interval_minutes=5,
+            custom_headers={"X-Internal-Secret": "HEADER_SECRET_999"},
+            last_error_class="INTERNAL_ERR_CLASS_TRACE",
+        )
+        MonitorCredential.objects.create(
+            monitor=self.mon_public,
+            header_name="Authorization",
+            encrypted_value=encrypt_secret("BEARER_CRED_SECRET_ABC"),
+            allowed_origin="https://internal-secret.10.20.30.40.example.com",
+        )
+        self.mon_hidden = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Private Admin Panel",
+            url="https://admin.example.com/health",
+            status=Monitor.Status.OFFLINE,
+        )
+        self.mon_b = Monitor.objects.create(
+            workspace=self.ws_b,
+            name="Foreign Workspace API",
+            url="https://foreign.example.com/health",
+            status=Monitor.Status.ONLINE,
+        )
+
+        self.page_a = StatusPage.objects.create(
+            workspace=self.ws_a,
+            slug="acme-live",
+            title="Acme Live Status",
+            description="Public service status.",
+            logo_label="Acme",
+            accent_color="#22D3EE",
+            theme=StatusPage.Theme.DARK,
+            is_public=False,
+        )
+        StatusPageComponent.objects.create(
+            status_page=self.page_a,
+            monitor=self.mon_public,
+            display_name="Payments API",
+            description="Customer payments endpoint",
+            group_name="Core APIs",
+            sort_order=0,
+            is_visible=True,
+        )
+        StatusPageComponent.objects.create(
+            status_page=self.page_a,
+            monitor=self.mon_hidden,
+            display_name="Hidden Admin Component",
+            group_name="Internal",
+            sort_order=1,
+            is_visible=False,
+        )
+        self.MaintenanceWindow = MaintenanceWindow
+        self.StatusPage = StatusPage
+
+    def test_unpublished_returns_404_and_published_never_leaks_private_data(self):
+        # Unpublished draft returns 404 without auth
+        res_draft = self.client.get("/api/v1/public/status/acme-live/")
+        self.assertEqual(res_draft.status_code, 404)
+
+        # Unknown slug returns 404
+        res_unknown = self.client.get("/api/v1/public/status/does-not-exist/")
+        self.assertEqual(res_unknown.status_code, 404)
+
+        # Add public incident with sensitive internal fields & private update
+        inc_pub = Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_public,
+            title="Brief payment latency",
+            status=Incident.Status.INVESTIGATING,
+            severity=Incident.Severity.MAJOR,
+            is_public=True,
+            public_summary="Some requests are slower than usual.",
+            error_details="SECRET_STACKTRACE_10.20.30.40_DB_PASSWORD",
+            ai_analysis_json={"possibleRootCause": "RAW_AI_SECRET_ANALYSIS"},
+        )
+        IncidentUpdate.objects.create(
+            incident=inc_pub,
+            status=Incident.Status.INVESTIGATING,
+            message="Public investigating notice.",
+            is_public=True,
+            created_by=self.owner_a.email,
+        )
+        IncidentUpdate.objects.create(
+            incident=inc_pub,
+            status=Incident.Status.IDENTIFIED,
+            message="INTERNAL_ONLY_UPDATE_SECRET",
+            is_public=False,
+            created_by=self.owner_a.email,
+        )
+        # Private incident (must never appear)
+        Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_public,
+            title="PRIVATE_INCIDENT_TITLE_SECRET",
+            status=Incident.Status.INVESTIGATING,
+            severity=Incident.Severity.CRITICAL,
+            is_public=False,
+        )
+        # Public vs private maintenance windows
+        now = timezone.now()
+        mw_pub = self.MaintenanceWindow.objects.create(
+            workspace=self.ws_a,
+            title="Scheduled Edge Upgrade",
+            description="No downtime expected.",
+            starts_at=now + timedelta(hours=2),
+            ends_at=now + timedelta(hours=3),
+            status=self.MaintenanceWindow.Status.SCHEDULED,
+            is_public=True,
+        )
+        mw_pub.affected_monitors.add(self.mon_public)
+        mw_priv = self.MaintenanceWindow.objects.create(
+            workspace=self.ws_a,
+            title="PRIVATE_MAINTENANCE_SECRET",
+            starts_at=now + timedelta(hours=4),
+            ends_at=now + timedelta(hours=5),
+            is_public=False,
+        )
+        mw_priv.affected_monitors.add(self.mon_public)
+
+        # Publish status page via API
+        self.client.force_authenticate(user=self.owner_a)
+        pub_res = self.client.post(
+            f"/api/v1/status-pages/{self.page_a.id}/publish/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(pub_res.status_code, 200)
+
+        # Unauthenticated public GET succeeds with zero sensitive leakage
+        self.client.force_authenticate(user=None)
+        res = self.client.get("/api/v1/public/status/acme-live/")
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        raw = str(body)
+
+        self.assertEqual(body["slug"], "acme-live")
+        self.assertEqual(len(body["components"]), 1)  # hidden component excluded
+        self.assertEqual(body["components"][0]["name"], "Payments API")
+        # Zero checks => honest insufficient_data (never assumed operational)
+        self.assertEqual(body["overallStatus"], "insufficient_data")
+        self.assertEqual(body["components"][0]["status"], "insufficient_data")
+        self.assertIsNone(body["components"][0]["uptime30d"])
+        self.assertIsNone(body["components"][0]["uptime90d"])
+
+        # Strict allowlist assertions
+        for forbidden in (
+            "internal-secret.10.20.30.40.example.com",
+            "TOP_SECRET_Q",
+            "HEADER_SECRET_999",
+            "BEARER_CRED_SECRET_ABC",
+            "INTERNAL_ERR_CLASS_TRACE",
+            "SECRET_STACKTRACE",
+            "RAW_AI_SECRET_ANALYSIS",
+            "INTERNAL_ONLY_UPDATE_SECRET",
+            "PRIVATE_INCIDENT_TITLE_SECRET",
+            "PRIVATE_MAINTENANCE_SECRET",
+            "Hidden Admin Component",
+            "Private Admin Panel",
+            str(self.ws_a.id),
+            self.owner_a.email,
+        ):
+            self.assertNotIn(forbidden, raw)
+
+        # Public incident and maintenance window ARE present
+        self.assertEqual(len(body["activeIncidents"]), 1)
+        self.assertEqual(len(body["activeIncidents"][0]["updates"]), 1)
+        self.assertEqual(len(body["maintenanceWindows"]), 1)
+        self.assertEqual(body["maintenanceWindows"][0]["title"], "Scheduled Edge Upgrade")
+
+    def test_real_uptime_and_overall_status_transitions(self):
+        from apps.core.services import build_public_status_payload
+
+        now = timezone.now()
+        # 3 online, 1 offline => 75.0% uptime
+        for i in range(3):
+            MonitorCheck.objects.create(
+                monitor=self.mon_public,
+                workspace=self.ws_a,
+                status=Monitor.Status.ONLINE,
+                response_time_ms=150,
+                checked_at=now - timedelta(minutes=10 + i),
+            )
+        MonitorCheck.objects.create(
+            monitor=self.mon_public,
+            workspace=self.ws_a,
+            status=Monitor.Status.OFFLINE,
+            response_time_ms=500,
+            checked_at=now - timedelta(minutes=5),
+        )
+        self.mon_public.status = Monitor.Status.ONLINE
+        self.mon_public.save(update_fields=["status"])
+        payload_ok = build_public_status_payload(self.page_a)
+        self.assertEqual(payload_ok["overallStatus"], "operational")
+        self.assertEqual(payload_ok["components"][0]["uptime30d"], 75.0)
+        self.assertEqual(payload_ok["components"][0]["uptime90d"], 75.0)
+        self.assertEqual(len(payload_ok["components"][0]["dailyBars90d"]), 90)
+        # Days without checks remain strictly "unknown"
+        unknown_days = [b for b in payload_ok["components"][0]["dailyBars90d"] if b["status"] == "unknown"]
+        self.assertGreaterEqual(len(unknown_days), 88)
+
+        # Degraded component
+        self.mon_public.status = Monitor.Status.DEGRADED
+        self.mon_public.save(update_fields=["status"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "degraded")
+
+        # Single visible offline component => major_outage
+        self.mon_public.status = Monitor.Status.OFFLINE
+        self.mon_public.save(update_fields=["status"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "major_outage")
+
+        # Add second visible online component => partial_outage
+        self.mon_hidden.status = Monitor.Status.ONLINE
+        self.mon_hidden.save(update_fields=["status"])
+        comp2 = self.page_a.components.get(monitor=self.mon_hidden)
+        comp2.is_visible = True
+        comp2.save(update_fields=["is_visible"])
+        self.assertEqual(build_public_status_payload(self.page_a)["overallStatus"], "partial_outage")
+
+    def test_workspace_isolation_rbac_and_plan_limit(self):
+        # Member cannot create, update, publish, or delete status pages
+        self.client.force_authenticate(user=self.member_a)
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/status-pages/",
+                {"slug": "member-page", "title": "Denied"},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/status-pages/{self.page_a.id}/publish/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            ).status_code,
+            403,
+        )
+
+        # Owner A cannot exceed plan status_page_limit (1)
+        self.client.force_authenticate(user=self.owner_a)
+        limit_res = self.client.post(
+            "/api/v1/status-pages/",
+            {"slug": "second-page", "title": "Second Page"},
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(limit_res.status_code, 403)
+
+        # Owner A cannot attach foreign workspace B monitor
+        cross_res = self.client.patch(
+            f"/api/v1/status-pages/{self.page_a.id}/",
+            {
+                "component_configs": [
+                    {
+                        "monitor_id": str(self.mon_b.id),
+                        "display_name": "Stolen",
+                        "group_name": "Core",
+                        "sort_order": 0,
+                        "is_visible": True,
+                    }
+                ]
+            },
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(cross_res.status_code, 400)
+
+        # Owner B cannot access or publish workspace A status page
+        self.client.force_authenticate(user=self.owner_b)
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/status-pages/{self.page_a.id}/publish/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+            ).status_code,
+            404,
+        )
+
+        # Owner A can preview draft status page while unpublished
+        self.client.force_authenticate(user=self.owner_a)
+        preview_res = self.client.get(
+            f"/api/v1/status-pages/{self.page_a.id}/preview/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(preview_res.status_code, 200)
+        self.assertEqual(preview_res.json()["slug"], "acme-live")
+
+    def test_incident_update_endpoint_and_resolution_duration(self):
+        inc = Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_public,
+            title="API timeout spike",
+            status=Incident.Status.INVESTIGATING,
+            severity=Incident.Severity.MAJOR,
+            started_at=timezone.now() - timedelta(minutes=25),
+        )
+        # Member denied
+        self.client.force_authenticate(user=self.member_a)
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/incidents/{inc.id}/updates/",
+                {"status": "monitoring", "message": "Trying", "is_public": True},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # Owner resolves incident via updates endpoint
+        self.client.force_authenticate(user=self.owner_a)
+        res = self.client.post(
+            f"/api/v1/incidents/{inc.id}/updates/",
+            {
+                "status": "resolved",
+                "message": "Traffic returned to normal.",
+                "is_public": True,
+                "public_summary": "Resolved after upstream restart.",
+            },
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201)
+        inc_data = res.json()["incident"]
+        self.assertEqual(inc_data["status"], "resolved")
+        self.assertIsNotNone(inc_data["resolved_at"])
+        self.assertGreaterEqual(inc_data["duration_minutes"], 24)
+        self.assertEqual(inc_data["public_summary"], "Resolved after upstream restart.")
+
+    def test_django_system_checks_and_viewset_throttle_scopes(self):
+        from django.core.management import call_command
+        from apps.core.views import (
+            IncidentViewSet,
+            MaintenanceWindowViewSet,
+            PublicStatusThrottle,
+            StatusPageViewSet,
+            public_status_page_view,
+        )
+
+        # Ensure Django system checks pass cleanly
+        call_command("check")
+
+        # Every ViewSet defining scoped @action methods must define throttle_scope on the class
+        for viewset_cls in (IncidentViewSet, StatusPageViewSet, MaintenanceWindowViewSet):
+            self.assertTrue(
+                hasattr(viewset_cls, "throttle_scope"),
+                f"{viewset_cls.__name__} must declare throttle_scope = None",
+            )
+
+        # Public status view must have PublicStatusThrottle attached
+        self.assertIn(PublicStatusThrottle, public_status_page_view.cls.throttle_classes)
+        self.assertEqual(PublicStatusThrottle.scope, "public_status")

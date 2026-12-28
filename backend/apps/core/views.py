@@ -29,6 +29,7 @@ from .models import (
     DomainExpiryRecord,
     Incident,
     IncidentUpdate,
+    MaintenanceWindow,
     Monitor,
     MonitorCheck,
     MonitoringJob,
@@ -54,6 +55,8 @@ from .serializers import (
     DNSHistorySerializer,
     DNSRecordSerializer,
     IncidentSerializer,
+    IncidentUpdateSerializer,
+    MaintenanceWindowSerializer,
     MonitorCheckSerializer,
     MonitorSerializer,
     NotificationSerializer,
@@ -66,6 +69,7 @@ from .serializers import (
 )
 from .services import (
     analyze_incident_with_gemini,
+    build_public_status_payload,
     calculate_uptime_and_coverage,
     check_domain_expiry,
     dispatch_notification,
@@ -80,6 +84,10 @@ from .services import (
     troubleshoot_with_gemini,
     update_monitor_state_and_incidents,
 )
+
+
+class PublicStatusThrottle(ScopedRateThrottle):
+    scope = "public_status"
 
 
 def _cookie_kwargs() -> dict:
@@ -366,6 +374,90 @@ class IncidentViewSet(viewsets.ModelViewSet):
             qs = qs.filter(workspace=ws)
         return qs.prefetch_related("updates").select_related("monitor").order_by("-started_at")
 
+    def perform_update(self, serializer):
+        incident = serializer.instance
+        membership = WorkspaceMember.objects.filter(
+            workspace=incident.workspace, user=self.request.user
+        ).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can modify incident visibility or status.")
+        updated = serializer.save()
+        if updated.status == Incident.Status.RESOLVED and updated.resolved_at is None:
+            now = timezone.now()
+            updated.resolved_at = now
+            updated.duration_minutes = max(1, int((now - updated.started_at).total_seconds() // 60))
+            updated.save(update_fields=["resolved_at", "duration_minutes"])
+        AuditLog.objects.create(
+            workspace=updated.workspace,
+            actor_email=self.request.user.email,
+            action="incident.updated",
+            target=f"{updated.id}:{updated.status}:public={updated.is_public}",
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="updates",
+        permission_classes=[permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner],
+    )
+    def post_update(self, request, pk=None):
+        """Posts a sanitized public or internal timeline update on an incident (Owner/Admin only)."""
+        incident = self.get_object()
+        membership = WorkspaceMember.objects.filter(
+            workspace=incident.workspace, user=request.user
+        ).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can post incident updates.")
+
+        new_status = str(request.data.get("status") or incident.status).strip().lower()
+        valid_statuses = {c for c, _ in Incident.Status.choices}
+        if new_status not in valid_statuses:
+            return Response({"detail": "Invalid incident status."}, status=status.HTTP_400_BAD_REQUEST)
+
+        message = redact_secrets(str(request.data.get("message") or "").strip())
+        if not message:
+            return Response({"detail": "Update message is required."}, status=status.HTTP_400_BAD_REQUEST)
+        is_public_upd = bool(request.data.get("is_public", True))
+
+        with transaction.atomic():
+            upd = IncidentUpdate.objects.create(
+                incident=incident,
+                status=new_status,
+                message=message[:1000],
+                is_public=is_public_upd,
+                created_by=request.user.full_name or request.user.email,
+            )
+            incident.status = new_status
+            if "public_summary" in request.data:
+                incident.public_summary = redact_secrets(str(request.data.get("public_summary") or ""))[:1000]
+            if "is_public" in request.data and is_public_upd:
+                incident.is_public = True
+            if new_status == Incident.Status.RESOLVED:
+                now = timezone.now()
+                if incident.resolved_at is None:
+                    incident.resolved_at = now
+                incident.duration_minutes = max(1, int((incident.resolved_at - incident.started_at).total_seconds() // 60))
+                if not incident.resolution_notes and is_public_upd:
+                    incident.resolution_notes = message[:1000]
+            incident.save()
+
+            AuditLog.objects.create(
+                workspace=incident.workspace,
+                actor_email=request.user.email,
+                action="incident.update_posted",
+                target=f"{incident.id}:{new_status}:public={is_public_upd}",
+                ip_address=request.META.get("REMOTE_ADDR"),
+            )
+
+        return Response(
+            {
+                "update": IncidentUpdateSerializer(upd).data,
+                "incident": IncidentSerializer(incident).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
     @action(
         detail=True,
         methods=["post"],
@@ -572,7 +664,7 @@ def notification_test_view(request):
     )
 
 
-notification_test_view.throttle_scope = "notification_test"
+notification_test_view.cls.throttle_scope = "notification_test"
 
 
 @api_view(["PATCH"])
@@ -632,26 +724,174 @@ def notification_channel_update_view(request, channel_type: str):
 
 
 class StatusPageViewSet(viewsets.ModelViewSet):
+    throttle_scope = None
     serializer_class = StatusPageSerializer
-    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember]
+
+    def get_permissions(self):
+        if self.action in ("create", "update", "partial_update", "destroy", "publish", "unpublish"):
+            return [permissions.IsAuthenticated(), IsWorkspaceMember(), IsWorkspaceAdminOrOwner()]
+        return [permissions.IsAuthenticated(), IsWorkspaceMember()]
 
     def get_queryset(self):
         ws = _get_active_workspace(self.request)
         qs = StatusPage.objects.filter(workspace__members__user=self.request.user)
         if ws:
             qs = qs.filter(workspace=ws)
-        return qs.prefetch_related("components__monitor")
+        return qs.prefetch_related("components__monitor").order_by("-updated_at", "-created_at")
+
+    def perform_create(self, serializer):
+        ws = _get_active_workspace(self.request)
+        if not ws:
+            raise ValidationError({"detail": "No accessible workspace found for this account."})
+        membership = WorkspaceMember.objects.filter(workspace=ws, user=self.request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can create status pages.")
+        current_count = StatusPage.objects.filter(workspace=ws).count()
+        if current_count >= ws.status_page_limit:
+            raise PermissionDenied(f"Plan status page limit ({ws.status_page_limit}) reached.")
+        page = serializer.save(workspace=ws)
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=self.request.user.email,
+            action="status_page.created",
+            target=page.slug,
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+    def perform_update(self, serializer):
+        page = serializer.instance
+        membership = WorkspaceMember.objects.filter(workspace=page.workspace, user=self.request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can edit status pages.")
+        updated = serializer.save()
+        AuditLog.objects.create(
+            workspace=updated.workspace,
+            actor_email=self.request.user.email,
+            action="status_page.updated",
+            target=updated.slug,
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+    def perform_destroy(self, instance):
+        membership = WorkspaceMember.objects.filter(workspace=instance.workspace, user=self.request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can delete status pages.")
+        slug = instance.slug
+        ws = instance.workspace
+        instance.delete()
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=self.request.user.email,
+            action="status_page.deleted",
+            target=slug,
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+    @action(detail=True, methods=["post"], url_path="publish")
+    def publish(self, request, pk=None):
+        page = self.get_object()
+        page.is_public = True
+        page.save(update_fields=["is_public", "updated_at"])
+        AuditLog.objects.create(
+            workspace=page.workspace,
+            actor_email=request.user.email,
+            action="status_page.published",
+            target=page.slug,
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        return Response(StatusPageSerializer(page).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="unpublish")
+    def unpublish(self, request, pk=None):
+        page = self.get_object()
+        page.is_public = False
+        page.save(update_fields=["is_public", "updated_at"])
+        AuditLog.objects.create(
+            workspace=page.workspace,
+            actor_email=request.user.email,
+            action="status_page.unpublished",
+            target=page.slug,
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        return Response(StatusPageSerializer(page).data, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="preview")
+    def preview(self, request, pk=None):
+        """Returns the exact sanitized public payload for previewing before publishing."""
+        page = self.get_object()
+        return Response(build_public_status_payload(page), status=status.HTTP_200_OK)
+
+
+class MaintenanceWindowViewSet(viewsets.ModelViewSet):
+    throttle_scope = None
+    serializer_class = MaintenanceWindowSerializer
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember]
+
+    def get_permissions(self):
+        if self.action in ("create", "update", "partial_update", "destroy"):
+            return [permissions.IsAuthenticated(), IsWorkspaceMember(), IsWorkspaceAdminOrOwner()]
+        return [permissions.IsAuthenticated(), IsWorkspaceMember()]
+
+    def get_queryset(self):
+        ws = _get_active_workspace(self.request)
+        qs = MaintenanceWindow.objects.filter(workspace__members__user=self.request.user)
+        if ws:
+            qs = qs.filter(workspace=ws)
+        return qs.prefetch_related("affected_monitors").order_by("-starts_at")
+
+    def _validate_monitors_in_workspace(self, ws: Workspace, monitors):
+        for mon in monitors or []:
+            if mon.workspace_id != ws.id:
+                raise ValidationError({"affected_monitor_ids": "Monitors must belong to the active workspace."})
+
+    def perform_create(self, serializer):
+        ws = _get_active_workspace(self.request)
+        if not ws:
+            raise ValidationError({"detail": "No accessible workspace found."})
+        membership = WorkspaceMember.objects.filter(workspace=ws, user=self.request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can schedule maintenance.")
+        self._validate_monitors_in_workspace(ws, serializer.validated_data.get("affected_monitors"))
+        mw = serializer.save(workspace=ws)
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=self.request.user.email,
+            action="maintenance.created",
+            target=mw.title[:200],
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+    def perform_update(self, serializer):
+        mw = serializer.instance
+        membership = WorkspaceMember.objects.filter(workspace=mw.workspace, user=self.request.user).first()
+        if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+            raise PermissionDenied("Only workspace Owners and Admins can update maintenance.")
+        self._validate_monitors_in_workspace(mw.workspace, serializer.validated_data.get("affected_monitors"))
+        serializer.save()
 
 
 @api_view(["GET"])
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([PublicStatusThrottle])
 def public_status_page_view(request, slug: str):
-    """Returns strictly public status data — never private URLs, headers, or credentials."""
-    page = StatusPage.objects.filter(slug=slug, is_public=True).prefetch_related("components__monitor").first()
+    """
+    Public unauthenticated endpoint returning strictly allowlisted availability data.
+    Unpublished or unknown slugs always return 404.
+    """
+    page = (
+        StatusPage.objects.filter(slug=str(slug).strip().lower(), is_public=True)
+        .select_related("workspace")
+        .prefetch_related("components__monitor")
+        .first()
+    )
     if not page:
-        return Response({"detail": "Status page not found."}, status=404)
-    return Response(StatusPageSerializer(page).data)
+        return Response({"detail": "Status page not found."}, status=status.HTTP_404_NOT_FOUND)
+    payload = build_public_status_payload(page)
+    resp = Response(payload, status=status.HTTP_200_OK)
+    resp["Cache-Control"] = "public, max-age=15"
+    return resp
 
 
 @api_view(["GET"])
@@ -701,7 +941,7 @@ def ai_troubleshoot_view(request):
         return Response({"detail": str(exc)}, status=503)
 
 
-ai_troubleshoot_view.throttle_scope = "ai"
+ai_troubleshoot_view.cls.throttle_scope = "ai"
 
 
 @api_view(["GET"])
@@ -920,7 +1160,7 @@ def report_test_view(request):
     )
 
 
-report_test_view.throttle_scope = "notification_test"
+report_test_view.cls.throttle_scope = "notification_test"
 
 
 @api_view(["POST"])

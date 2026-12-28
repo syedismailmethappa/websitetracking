@@ -245,7 +245,8 @@ class MonitorCheckSerializer(serializers.ModelSerializer):
 class IncidentUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = IncidentUpdate
-        fields = ["id", "status", "message", "created_by", "created_at"]
+        fields = ["id", "status", "message", "is_public", "created_by", "created_at"]
+        read_only_fields = ["id", "created_by", "created_at"]
 
 
 class IncidentSerializer(serializers.ModelSerializer):
@@ -262,10 +263,22 @@ class IncidentSerializer(serializers.ModelSerializer):
             "status",
             "severity",
             "error_details",
+            "public_summary",
+            "is_public",
             "resolution_notes",
             "started_at",
             "resolved_at",
             "duration_minutes",
+            "ai_analysis_json",
+            "ai_analyzed_at",
+            "ai_analysis_status",
+            "updates",
+        ]
+        read_only_fields = [
+            "id",
+            "monitor",
+            "monitorName",
+            "started_at",
             "ai_analysis_json",
             "ai_analyzed_at",
             "ai_analysis_status",
@@ -329,25 +342,188 @@ class NotificationSerializer(serializers.ModelSerializer):
 
 
 class StatusPageComponentSerializer(serializers.ModelSerializer):
+    monitor_id = serializers.UUIDField(source="monitor.id", read_only=True)
+    monitor_name = serializers.CharField(source="monitor.name", read_only=True)
     status = serializers.CharField(source="monitor.status", read_only=True)
 
     class Meta:
         model = StatusPageComponent
-        fields = ["id", "display_name", "description", "status", "sort_order"]
+        fields = [
+            "id",
+            "monitor_id",
+            "monitor_name",
+            "display_name",
+            "description",
+            "group_name",
+            "sort_order",
+            "is_visible",
+            "status",
+        ]
+
+
+class StatusPageComponentWriteSerializer(serializers.Serializer):
+    monitor_id = serializers.UUIDField()
+    display_name = serializers.CharField(max_length=120)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    group_name = serializers.CharField(max_length=80, required=False, allow_blank=True, default="Core Services")
+    sort_order = serializers.IntegerField(min_value=0, max_value=999, required=False, default=0)
+    is_visible = serializers.BooleanField(required=False, default=True)
+
+
+def _validate_hex_color(value: str, allow_blank: bool = False) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        if allow_blank:
+            return ""
+        raise serializers.ValidationError("Enter a valid 6-digit hex color (e.g. #6366F1).")
+    if len(raw) != 7 or not raw.startswith("#"):
+        raise serializers.ValidationError("Color must be a 6-digit hex code (e.g. #6366F1).")
+    try:
+        int(raw[1:], 16)
+    except ValueError:
+        raise serializers.ValidationError("Color must be a valid hex code (e.g. #6366F1).")
+    return raw.upper()
+
+
+def _validate_safe_logo_url(value: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise serializers.ValidationError("Logo URL must start with https:// or http://.")
+    return raw
 
 
 class StatusPageSerializer(serializers.ModelSerializer):
     components = StatusPageComponentSerializer(many=True, read_only=True)
+    component_configs = StatusPageComponentWriteSerializer(many=True, write_only=True, required=False)
 
     class Meta:
         model = StatusPage
-        fields = ["id", "slug", "title", "description", "logo_label", "theme", "is_public", "components"]
+        fields = [
+            "id",
+            "slug",
+            "title",
+            "description",
+            "logo_label",
+            "logo_url",
+            "accent_color",
+            "brand_bg_color",
+            "theme",
+            "is_public",
+            "components",
+            "component_configs",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at", "components"]
+
+    def validate_slug(self, value: str) -> str:
+        import re
+
+        cleaned = str(value or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,100}[a-z0-9]?", cleaned):
+            raise serializers.ValidationError(
+                "Slug must be 2–102 chars using lowercase letters, numbers, and hyphens only."
+            )
+        qs = StatusPage.objects.filter(slug=cleaned)
+        if self.instance is not None:
+            qs = qs.exclude(id=self.instance.id)
+        if qs.exists():
+            raise serializers.ValidationError("This public URL slug is already taken.")
+        return cleaned
+
+    def validate_theme(self, value: str) -> str:
+        cleaned = str(value or "dark").strip().lower()
+        if cleaned not in ("dark", "light", "system"):
+            raise serializers.ValidationError("Theme must be 'dark', 'light', or 'system'.")
+        return cleaned
+
+    def validate_accent_color(self, value: str) -> str:
+        return _validate_hex_color(value, allow_blank=False)
+
+    def validate_brand_bg_color(self, value: str) -> str:
+        return _validate_hex_color(value, allow_blank=True)
+
+    def validate_logo_url(self, value: str) -> str:
+        return _validate_safe_logo_url(value)
+
+    def _sync_components(self, page: StatusPage, configs: list[dict]) -> None:
+        workspace = page.workspace
+        seen_monitors = set()
+        valid_monitors = {
+            str(m.id): m for m in Monitor.objects.filter(workspace=workspace)
+        }
+        to_create = []
+        for idx, cfg in enumerate(configs):
+            mon_id = str(cfg["monitor_id"])
+            if mon_id not in valid_monitors:
+                raise serializers.ValidationError(
+                    {"component_configs": "One or more selected monitors do not belong to this workspace."}
+                )
+            if mon_id in seen_monitors:
+                continue
+            seen_monitors.add(mon_id)
+            to_create.append(
+                StatusPageComponent(
+                    status_page=page,
+                    monitor=valid_monitors[mon_id],
+                    display_name=str(cfg["display_name"]).strip()[:120] or valid_monitors[mon_id].name[:120],
+                    description=str(cfg.get("description") or "").strip()[:255],
+                    group_name=str(cfg.get("group_name") or "Core Services").strip()[:80] or "Core Services",
+                    sort_order=int(cfg.get("sort_order", idx)),
+                    is_visible=bool(cfg.get("is_visible", True)),
+                )
+            )
+        page.components.all().delete()
+        if to_create:
+            StatusPageComponent.objects.bulk_create(to_create)
+
+    def create(self, validated_data):
+        configs = validated_data.pop("component_configs", None)
+        page = super().create(validated_data)
+        if configs is not None:
+            self._sync_components(page, configs)
+        return page
+
+    def update(self, instance, validated_data):
+        configs = validated_data.pop("component_configs", None)
+        page = super().update(instance, validated_data)
+        if configs is not None:
+            self._sync_components(page, configs)
+        return page
 
 
 class MaintenanceWindowSerializer(serializers.ModelSerializer):
+    affected_monitor_ids = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Monitor.objects.all(),
+        source="affected_monitors",
+        required=False,
+    )
+
     class Meta:
         model = MaintenanceWindow
-        fields = ["id", "title", "description", "starts_at", "ends_at", "status"]
+        fields = [
+            "id",
+            "title",
+            "description",
+            "starts_at",
+            "ends_at",
+            "status",
+            "is_public",
+            "affected_monitor_ids",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+
+    def validate(self, attrs):
+        starts_at = attrs.get("starts_at", getattr(self.instance, "starts_at", None))
+        ends_at = attrs.get("ends_at", getattr(self.instance, "ends_at", None))
+        if starts_at and ends_at and ends_at <= starts_at:
+            raise serializers.ValidationError({"ends_at": "End time must be after start time."})
+        return attrs
 
 
 class AuditLogSerializer(serializers.ModelSerializer):

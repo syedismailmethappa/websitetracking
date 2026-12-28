@@ -158,6 +158,7 @@ REST_FRAMEWORK = {
         "monitor_create": "15/hour",
         "run_check": "20/minute",
         "notification_test": "10/minute",
+        "public_status": "60/minute",
     },
 }
 

@@ -130,6 +130,7 @@ export interface IncidentUpdate {
   id: string;
   status: IncidentStatus;
   message: string;
+  isPublic?: boolean;
   createdBy: string;
   createdAt: string;
 }
@@ -145,6 +146,8 @@ export interface Incident {
   resolvedAt: string | null;
   durationMinutes: number | null;
   errorDetails: string;
+  publicSummary?: string;
+  isPublic?: boolean;
   resolutionNotes: string;
   updates: IncidentUpdate[];
 }
@@ -157,12 +160,18 @@ export interface MaintenanceWindow {
   endsAt: string;
   affectedMonitorIds: string[];
   status: 'scheduled' | 'active' | 'completed';
+  isPublic?: boolean;
 }
 
 export interface StatusPageComponent {
   id: string;
+  monitorId?: string;
+  monitorName?: string;
   name: string;
   description: string;
+  groupName?: string;
+  sortOrder?: number;
+  isVisible?: boolean;
   status: MonitorStatus;
   uptime90d: number | null;
   dailyBars: Array<{ date: string; status: 'up' | 'degraded' | 'down' | 'unknown' }>;
@@ -176,7 +185,100 @@ export interface StatusPageConfig {
   theme: 'dark' | 'light' | 'system';
   isPublic: boolean;
   logoLabel: string;
+  logoUrl?: string;
+  accentColor?: string;
+  brandBgColor?: string;
+  createdAt?: string;
+  updatedAt?: string;
   components: StatusPageComponent[];
+}
+
+export type PublicComponentStatus =
+  | 'operational'
+  | 'degraded'
+  | 'major_outage'
+  | 'maintenance'
+  | 'insufficient_data';
+
+export type PublicOverallStatus =
+  | 'operational'
+  | 'operational_partial_data'
+  | 'degraded'
+  | 'partial_outage'
+  | 'major_outage'
+  | 'insufficient_data';
+
+export interface PublicDailyBar {
+  date: string;
+  status: 'up' | 'degraded' | 'down' | 'unknown';
+  uptimePercent: number | null;
+  checks: number;
+}
+
+export interface PublicStatusComponent {
+  id: string;
+  name: string;
+  description: string;
+  groupName: string;
+  sortOrder: number;
+  status: PublicComponentStatus;
+  uptime30d: number | null;
+  coverage30d: number;
+  uptime90d: number | null;
+  coverage90d: number;
+  avgResponseMs: number | null;
+  lastResponseMs: number | null;
+  hasSufficientData: boolean;
+  lastCheckedAt: string | null;
+  dailyBars90d: PublicDailyBar[];
+}
+
+export interface PublicIncidentUpdate {
+  id: string;
+  status: IncidentStatus;
+  message: string;
+  createdAt: string;
+}
+
+export interface PublicIncident {
+  id: string;
+  componentName: string;
+  title: string;
+  status: IncidentStatus;
+  severity: 'critical' | 'major' | 'minor';
+  summary: string;
+  startedAt: string;
+  resolvedAt: string | null;
+  durationMinutes: number | null;
+  updates: PublicIncidentUpdate[];
+}
+
+export interface PublicMaintenanceWindow {
+  id: string;
+  title: string;
+  description: string;
+  startsAt: string;
+  endsAt: string;
+  status: 'scheduled' | 'active' | 'completed';
+}
+
+export interface PublicStatusPayload {
+  slug: string;
+  title: string;
+  description: string;
+  logoLabel: string;
+  logoUrl: string;
+  accentColor: string;
+  brandBgColor: string;
+  theme: 'dark' | 'light' | 'system';
+  isPublic: boolean;
+  overallStatus: PublicOverallStatus;
+  lastUpdatedAt: string;
+  lastUpdatedIst: string;
+  components: PublicStatusComponent[];
+  activeIncidents: PublicIncident[];
+  resolvedIncidents: PublicIncident[];
+  maintenanceWindows: PublicMaintenanceWindow[];
 }
 
 export type NotificationType =

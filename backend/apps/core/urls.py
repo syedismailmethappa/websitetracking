@@ -8,6 +8,7 @@ router.register("monitors", views.MonitorViewSet, basename="monitor")
 router.register("incidents", views.IncidentViewSet, basename="incident")
 router.register("notifications", views.NotificationViewSet, basename="notification")
 router.register("status-pages", views.StatusPageViewSet, basename="status-page")
+router.register("maintenance-windows", views.MaintenanceWindowViewSet, basename="maintenance-window")
 
 urlpatterns = [
     path("auth/register/", views.register_view),

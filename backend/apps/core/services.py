@@ -25,12 +25,14 @@ from .models import (
     DomainExpiryRecord,
     Incident,
     IncidentUpdate,
+    MaintenanceWindow,
     Monitor,
     MonitorCheck,
     Notification,
     NotificationChannel,
     ReportRun,
     SSLCertificate,
+    StatusPage,
     Workspace,
     WorkspaceReportSettings,
 )
@@ -1761,4 +1763,276 @@ def run_due_reports_for_all_workspaces(now_utc: datetime | None = None) -> dict:
                 summary["skipped"] += 1
 
     return summary
+
+
+# ---------------------------------------------------------------------------
+# Public Status Page Aggregation (strictly privacy-safe & honest data)
+# ---------------------------------------------------------------------------
+
+def _sanitize_public_text(raw: str, max_len: int = 400) -> str:
+    """Scrubs secrets, bearer tokens, and URLs with credentials/query strings before public display."""
+    cleaned = redact_secrets(str(raw or "")).strip()
+    return cleaned[:max_len]
+
+
+def compute_public_daily_bars(monitor: Monitor, days: int = 90, tz_name: str = "Asia/Kolkata") -> list[dict]:
+    """
+    Builds exact day-by-day availability bars from persisted MonitorCheck rows only.
+    Any day with zero recorded checks is explicitly marked 'unknown' (never assumed operational).
+    """
+    tz = _safe_zoneinfo(tz_name)
+    now_local = timezone.now().astimezone(tz)
+    today_start_local = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    window_start_local = today_start_local - timedelta(days=max(1, days) - 1)
+    window_start_utc = window_start_local.astimezone(dt_timezone.utc)
+
+    rows = (
+        MonitorCheck.objects.filter(
+            monitor=monitor,
+            checked_at__gte=window_start_utc,
+        )
+        .values_list("checked_at", "status")
+    )
+
+    buckets: dict[str, dict[str, int]] = {}
+    for checked_at, check_status in rows:
+        day_key = checked_at.astimezone(tz).strftime("%Y-%m-%d")
+        slot = buckets.setdefault(day_key, {"total": 0, "online": 0, "degraded": 0, "offline": 0})
+        slot["total"] += 1
+        if check_status == Monitor.Status.ONLINE:
+            slot["online"] += 1
+        elif check_status == Monitor.Status.DEGRADED:
+            slot["degraded"] += 1
+        elif check_status == Monitor.Status.OFFLINE:
+            slot["offline"] += 1
+
+    bars: list[dict] = []
+    for offset in range(days):
+        day_dt = window_start_local + timedelta(days=offset)
+        day_key = day_dt.strftime("%Y-%m-%d")
+        slot = buckets.get(day_key)
+        if not slot or slot["total"] == 0:
+            bars.append({
+                "date": day_key,
+                "status": "unknown",
+                "uptimePercent": None,
+                "checks": 0,
+            })
+            continue
+        healthy = slot["online"] + slot["degraded"]
+        uptime_pct = round((healthy / slot["total"]) * 100.0, 2)
+        if slot["offline"] > 0:
+            bar_status = "down"
+        elif slot["degraded"] > 0:
+            bar_status = "degraded"
+        else:
+            bar_status = "up"
+        bars.append({
+            "date": day_key,
+            "status": bar_status,
+            "uptimePercent": uptime_pct,
+            "checks": slot["total"],
+        })
+    return bars
+
+
+def compute_public_window_stats(monitor: Monitor, window_days: int) -> dict:
+    """Computes honest availability, response time, and coverage for a public component."""
+    now = timezone.now()
+    since = now - timedelta(days=window_days)
+    qs = MonitorCheck.objects.filter(monitor=monitor, checked_at__gte=since)
+    total = qs.count()
+    expected = max(1, int((window_days * 24 * 60) / max(1, monitor.interval_minutes)))
+    coverage = min(100.0, round((total / expected) * 100.0, 2))
+    if total == 0:
+        return {
+            "uptimePercent": None,
+            "coveragePercent": 0.0,
+            "totalChecks": 0,
+            "avgResponseMs": None,
+            "hasSufficientData": False,
+        }
+    healthy = qs.filter(status__in=[Monitor.Status.ONLINE, Monitor.Status.DEGRADED]).count()
+    avg_resp = qs.filter(response_time_ms__isnull=False).aggregate(avg=Avg("response_time_ms"))["avg"]
+    return {
+        "uptimePercent": round((healthy / total) * 100.0, 2),
+        "coveragePercent": coverage,
+        "totalChecks": total,
+        "avgResponseMs": round(float(avg_resp), 1) if avg_resp is not None else None,
+        "hasSufficientData": total >= 1,
+    }
+
+
+def _map_public_component_status(monitor: Monitor, has_checks: bool) -> str:
+    if not has_checks and monitor.status in (Monitor.Status.PENDING, Monitor.Status.UNKNOWN):
+        return "insufficient_data"
+    if monitor.status == Monitor.Status.OFFLINE:
+        return "major_outage"
+    if monitor.status == Monitor.Status.DEGRADED:
+        return "degraded"
+    if monitor.status == Monitor.Status.ONLINE:
+        return "operational"
+    if monitor.status == Monitor.Status.PAUSED:
+        return "maintenance"
+    return "insufficient_data"
+
+
+def compute_overall_public_status(components: list[dict]) -> str:
+    if not components:
+        return "insufficient_data"
+    statuses = [c["status"] for c in components]
+    monitored = [s for s in statuses if s != "maintenance"]
+    if not monitored:
+        return "insufficient_data"
+    observed = [s for s in monitored if s != "insufficient_data"]
+    if not observed:
+        return "insufficient_data"
+    offline_count = sum(1 for s in observed if s == "major_outage")
+    if offline_count > 0:
+        if offline_count == len(observed) or offline_count / len(observed) >= 0.5:
+            return "major_outage"
+        return "partial_outage"
+    if any(s == "degraded" for s in observed):
+        return "degraded"
+    if len(observed) < len(monitored):
+        return "operational_partial_data"
+    return "operational"
+
+
+def build_public_status_payload(page: StatusPage) -> dict:
+    """
+    Produces a strictly allowlisted public status response.
+    NEVER exposes URLs, IP addresses, credentials, headers, workspace IDs,
+    internal error logs, or raw AI troubleshooting output.
+    """
+    now = timezone.now()
+    tz_ist = _safe_zoneinfo("Asia/Kolkata")
+    visible_components = list(
+        page.components.filter(is_visible=True)
+        .select_related("monitor")
+        .order_by("group_name", "sort_order", "id")
+    )
+
+    public_components: list[dict] = []
+    public_monitor_ids: list = []
+    latest_check_ts = None
+
+    for comp in visible_components:
+        mon = comp.monitor
+        public_monitor_ids.append(mon.id)
+        stats_30d = compute_public_window_stats(mon, 30)
+        stats_90d = compute_public_window_stats(mon, 90)
+        daily_bars_90d = compute_public_daily_bars(mon, days=90, tz_name="Asia/Kolkata")
+        has_checks = stats_90d["totalChecks"] > 0 or mon.last_checked_at is not None
+        if mon.last_checked_at and (latest_check_ts is None or mon.last_checked_at > latest_check_ts):
+            latest_check_ts = mon.last_checked_at
+
+        public_components.append({
+            "id": str(comp.id),
+            "name": _sanitize_public_text(comp.display_name, 120),
+            "description": _sanitize_public_text(comp.description, 255),
+            "groupName": _sanitize_public_text(comp.group_name or "Core Services", 80),
+            "sortOrder": int(comp.sort_order or 0),
+            "status": _map_public_component_status(mon, has_checks),
+            "uptime30d": stats_30d["uptimePercent"],
+            "coverage30d": stats_30d["coveragePercent"],
+            "uptime90d": stats_90d["uptimePercent"],
+            "coverage90d": stats_90d["coveragePercent"],
+            "avgResponseMs": stats_30d["avgResponseMs"] if stats_30d["avgResponseMs"] is not None else stats_90d["avgResponseMs"],
+            "lastResponseMs": mon.last_response_ms if has_checks else None,
+            "hasSufficientData": stats_90d["hasSufficientData"],
+            "lastCheckedAt": mon.last_checked_at.isoformat() if mon.last_checked_at else None,
+            "dailyBars90d": daily_bars_90d,
+        })
+
+    # Re-map component display order strictly preserving group then sortOrder
+    overall_status = compute_overall_public_status(public_components)
+
+    # Strictly public incidents for ONLY selected visible monitors (never raw AI or error_details)
+    public_incidents_qs = (
+        Incident.objects.filter(
+            workspace=page.workspace,
+            monitor_id__in=public_monitor_ids,
+            is_public=True,
+        )
+        .select_related("monitor")
+        .prefetch_related("updates")
+        .order_by("-started_at")[:30]
+    )
+
+    comp_name_by_monitor = {c.monitor_id: _sanitize_public_text(c.display_name, 120) for c in visible_components}
+
+    active_incidents: list[dict] = []
+    resolved_incidents: list[dict] = []
+    for inc in public_incidents_qs:
+        pub_updates = [
+            {
+                "id": str(u.id),
+                "status": u.status,
+                "message": _sanitize_public_text(u.message, 600),
+                "createdAt": u.created_at.isoformat(),
+            }
+            for u in inc.updates.all()
+            if u.is_public
+        ]
+        # Safe public summary: only explicit sanitized public_summary or generic message
+        summary_text = _sanitize_public_text(inc.public_summary, 600) if inc.public_summary else ""
+        entry = {
+            "id": str(inc.id),
+            "componentName": comp_name_by_monitor.get(inc.monitor_id, "Service"),
+            "title": _sanitize_public_text(inc.title, 180),
+            "status": inc.status,
+            "severity": inc.severity,
+            "summary": summary_text,
+            "startedAt": inc.started_at.isoformat(),
+            "resolvedAt": inc.resolved_at.isoformat() if inc.resolved_at else None,
+            "durationMinutes": inc.duration_minutes,
+            "updates": pub_updates,
+        }
+        if inc.status == Incident.Status.RESOLVED:
+            resolved_incidents.append(entry)
+        else:
+            active_incidents.append(entry)
+
+    # Strictly public maintenance windows
+    pub_mw_qs = MaintenanceWindow.objects.filter(
+        workspace=page.workspace,
+        is_public=True,
+        ends_at__gte=now - timedelta(days=7),
+    ).order_by("starts_at")[:10]
+
+    maintenance_list = [
+        {
+            "id": str(mw.id),
+            "title": _sanitize_public_text(mw.title, 180),
+            "description": _sanitize_public_text(mw.description, 600),
+            "startsAt": mw.starts_at.isoformat(),
+            "endsAt": mw.ends_at.isoformat(),
+            "status": mw.status,
+        }
+        for mw in pub_mw_qs
+    ]
+
+    last_updated = latest_check_ts or page.updated_at or now
+    last_updated_ist = last_updated.astimezone(tz_ist).strftime("%d %b %Y, %I:%M %p IST")
+
+    return {
+        "slug": page.slug,
+        "title": _sanitize_public_text(page.title, 150),
+        "description": _sanitize_public_text(page.description, 500),
+        "logoLabel": _sanitize_public_text(page.logo_label or page.title, 100),
+        "logoUrl": page.logo_url or "",
+        "accentColor": page.accent_color or "#6366F1",
+        "brandBgColor": page.brand_bg_color or "",
+        "theme": page.theme if page.theme in ("dark", "light", "system") else "dark",
+        "isPublic": bool(page.is_public),
+        "overallStatus": overall_status,
+        "lastUpdatedAt": last_updated.isoformat(),
+        "lastUpdatedIst": last_updated_ist,
+        "components": public_components,
+        "activeIncidents": active_incidents,
+        "resolvedIncidents": resolved_incidents,
+        "maintenanceWindows": maintenance_list,
+    }
+
 

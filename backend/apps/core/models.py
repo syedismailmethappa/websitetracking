@@ -229,6 +229,8 @@ class Incident(models.Model):
     started_at = models.DateTimeField(default=timezone.now, db_index=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     duration_minutes = models.PositiveIntegerField(null=True, blank=True)
+    is_public = models.BooleanField(default=True)
+    public_summary = models.TextField(blank=True, default="")
     ai_analysis_json = models.JSONField(default=dict, blank=True)
     ai_analyzed_at = models.DateTimeField(null=True, blank=True)
     ai_analysis_status = models.CharField(max_length=16, blank=True, default="")
@@ -250,6 +252,7 @@ class IncidentUpdate(models.Model):
     incident = models.ForeignKey(Incident, on_delete=models.CASCADE, related_name="updates")
     status = models.CharField(max_length=16, choices=Incident.Status.choices)
     message = models.TextField()
+    is_public = models.BooleanField(default=True)
     created_by = models.CharField(max_length=150)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -397,9 +400,13 @@ class StatusPage(models.Model):
     title = models.CharField(max_length=150)
     description = models.TextField(blank=True, default="")
     logo_label = models.CharField(max_length=100, default="")
+    logo_url = models.URLField(max_length=500, blank=True, default="")
+    accent_color = models.CharField(max_length=7, default="#6366F1")
+    brand_bg_color = models.CharField(max_length=7, blank=True, default="")
     theme = models.CharField(max_length=16, default="dark")
     is_public = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "pw_status_pages"
@@ -411,11 +418,19 @@ class StatusPageComponent(models.Model):
     monitor = models.ForeignKey(Monitor, on_delete=models.CASCADE)
     display_name = models.CharField(max_length=120)
     description = models.CharField(max_length=255, blank=True, default="")
+    group_name = models.CharField(max_length=80, blank=True, default="Core Services")
     sort_order = models.PositiveSmallIntegerField(default=0)
+    is_visible = models.BooleanField(default=True)
 
     class Meta:
         db_table = "pw_status_page_components"
         ordering = ["sort_order"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["status_page", "monitor"],
+                name="unique_monitor_per_status_page",
+            )
+        ]
 
 
 class MaintenanceWindow(models.Model):
@@ -429,6 +444,7 @@ class MaintenanceWindow(models.Model):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField()
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="scheduled")
+    is_public = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
