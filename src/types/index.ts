@@ -1,0 +1,248 @@
+export type MonitorStatus =
+  | 'online'
+  | 'offline'
+  | 'degraded'
+  | 'paused'
+  | 'pending'
+  | 'unknown';
+
+export type MonitorType = 'website' | 'api';
+export type HttpMethod = 'GET' | 'HEAD';
+export type IncidentStatus = 'investigating' | 'identified' | 'monitoring' | 'resolved';
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer';
+export type PlanTier = 'free' | 'pro';
+export type CheckIntervalMinutes = 5 | 10 | 15 | 30 | 60;
+
+export interface User {
+  id: string;
+  email: string;
+  fullName: string;
+  emailVerified: boolean;
+  createdAt: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  plan: PlanTier;
+  role: WorkspaceRole;
+  monitorLimit: number;
+  statusPageLimit: number;
+  retentionDays: number;
+}
+
+export interface JsonAssertion {
+  field: string;
+  expectedValue?: string;
+  required: boolean;
+}
+
+export interface Monitor {
+  id: string;
+  name: string;
+  url: string;
+  type: MonitorType;
+  method: HttpMethod;
+  expectedStatusCodes: number[];
+  timeoutSeconds: number;
+  intervalMinutes: CheckIntervalMinutes;
+  retryThreshold: number;
+  recoveryThreshold: number;
+  responseThresholdMs: number;
+  tags: string[];
+  status: MonitorStatus;
+  uptime24h: number | null;
+  uptime7d: number | null;
+  uptime30d: number | null;
+  coveragePercent: number;
+  avgResponseMs: number | null;
+  lastStatusCode: number | null;
+  dnsResolutionMs: number | null;
+  tlsHandshakeMs: number | null;
+  lastErrorClass: string | null;
+  lastCheckedAt: string | null;
+  notifyOnDown: boolean;
+  notifyOnRecovery: boolean;
+  notifyOnSlow: boolean;
+  hasCredential: boolean;
+  customHeaders: Record<string, string>;
+  jsonAssertions: JsonAssertion[];
+  lastJsonPreview?: string;
+}
+
+export interface MonitorCheck {
+  id: string;
+  monitorId: string;
+  monitorName: string;
+  status: MonitorStatus;
+  httpStatus: number | null;
+  responseTimeMs: number | null;
+  dnsMs: number | null;
+  tlsMs: number | null;
+  errorClassification: string | null;
+  checkedAt: string;
+}
+
+export interface SSLCertificate {
+  id: string;
+  monitorId: string;
+  hostname: string;
+  issuer: string;
+  validFrom: string;
+  validTo: string;
+  daysRemaining: number;
+  hostnameMatch: boolean;
+  tlsError: string | null;
+  alertThresholdTriggered: 30 | 14 | 7 | 1 | null;
+  lastScannedAt: string;
+}
+
+export type DNSRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS';
+
+export interface DNSRecord {
+  id: string;
+  domain: string;
+  recordType: DNSRecordType;
+  value: string;
+  ttl: number;
+  lastVerifiedAt: string;
+}
+
+export interface DNSHistoryItem {
+  id: string;
+  domain: string;
+  recordType: DNSRecordType;
+  previousValue: string | null;
+  newValue: string;
+  detectedAt: string;
+}
+
+export interface DomainInfo {
+  domain: string;
+  registrar: string | null;
+  expiryDate: string | null;
+  rdapAvailable: boolean;
+  lastCheckedAt: string;
+}
+
+export interface IncidentUpdate {
+  id: string;
+  status: IncidentStatus;
+  message: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface Incident {
+  id: string;
+  monitorId: string;
+  monitorName: string;
+  title: string;
+  status: IncidentStatus;
+  severity: 'critical' | 'major' | 'minor';
+  startedAt: string;
+  resolvedAt: string | null;
+  durationMinutes: number | null;
+  errorDetails: string;
+  resolutionNotes: string;
+  updates: IncidentUpdate[];
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  title: string;
+  description: string;
+  startsAt: string;
+  endsAt: string;
+  affectedMonitorIds: string[];
+  status: 'scheduled' | 'active' | 'completed';
+}
+
+export interface StatusPageComponent {
+  id: string;
+  name: string;
+  description: string;
+  status: MonitorStatus;
+  uptime90d: number | null;
+  dailyBars: Array<{ date: string; status: 'up' | 'degraded' | 'down' | 'unknown' }>;
+}
+
+export interface StatusPageConfig {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  theme: 'dark' | 'light' | 'system';
+  isPublic: boolean;
+  logoLabel: string;
+  components: StatusPageComponent[];
+}
+
+export interface NotificationItem {
+  id: string;
+  type: 'downtime' | 'recovery' | 'ssl_expiry' | 'slow_response' | 'summary';
+  title: string;
+  message: string;
+  monitorName?: string;
+  channel: 'in_app' | 'email' | 'telegram';
+  read: boolean;
+  createdAt: string;
+}
+
+export interface NotificationChannel {
+  id: string;
+  channelType: 'email' | 'telegram' | 'in_app';
+  name: string;
+  configured: boolean;
+  enabled: boolean;
+  cooldownMinutes: number;
+  lastTestedAt: string | null;
+}
+
+export interface AITroubleshootingResult {
+  id: string;
+  errorCode: string;
+  observedFacts: string[];
+  possibleCauses: string[];
+  diagnosticSteps: string[];
+  suggestedFixes: string[];
+  preventionTips: string[];
+  cached: boolean;
+  source: 'gemini' | 'preview_sample';
+  createdAt: string;
+}
+
+export interface WorkspaceMember {
+  id: string;
+  email: string;
+  fullName: string;
+  role: WorkspaceRole;
+  joinedAt: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  actor: string;
+  action: string;
+  target: string;
+  ipAddress: string;
+  createdAt: string;
+}
+
+export interface ActiveSession {
+  id: string;
+  device: string;
+  ipAddress: string;
+  lastActiveAt: string;
+  current: boolean;
+}
+
+export interface BackendHealth {
+  status: 'ok' | 'degraded' | 'unavailable';
+  version?: string;
+  database?: string;
+  geminiConfigured?: boolean;
+  gmailConfigured?: boolean;
+  telegramConfigured?: boolean;
+}

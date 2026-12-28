@@ -1,0 +1,6 @@
+{
+  "name": "PulseWatch AI",
+  "description": "Intelligent Website & API Monitoring Platform. Monitor everything. Detect problems. Stay online.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

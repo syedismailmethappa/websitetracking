@@ -1,0 +1,12 @@
+{
+  "name": "pulsewatch-scheduler",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-01-01",
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    "BATCH_SIZE": "10",
+    "MAX_CONCURRENCY": "4"
+  }
+}

@@ -1,0 +1,419 @@
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.contrib.auth import authenticate
+from django.db import connection, transaction
+from django.db.models import Avg, Q
+from django.utils import timezone
+from django.utils.text import slugify
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .models import (
+    AuditLog,
+    DNSHistory,
+    DNSRecord,
+    Incident,
+    IncidentUpdate,
+    Monitor,
+    MonitorCheck,
+    MonitoringJob,
+    Notification,
+    SSLCertificate,
+    StatusPage,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
+from .permissions import HasWorkerServiceToken, IsWorkspaceMember, IsWorkspaceWriter
+from .serializers import (
+    AuditLogSerializer,
+    DNSHistorySerializer,
+    DNSRecordSerializer,
+    IncidentSerializer,
+    MonitorSerializer,
+    NotificationSerializer,
+    SSLCertificateSerializer,
+    StatusPageSerializer,
+    UserSerializer,
+    WorkspaceSerializer,
+)
+from .services import (
+    calculate_uptime_and_coverage,
+    execute_monitor_check,
+    troubleshoot_with_gemini,
+    update_monitor_state_and_incidents,
+)
+
+
+def _set_auth_cookies(response: Response, refresh: RefreshToken) -> None:
+    secure = not settings.DEBUG
+    samesite = "None" if not settings.DEBUG else "Lax"
+    response.set_cookie(
+        settings.JWT_ACCESS_COOKIE,
+        str(refresh.access_token),
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        max_age=900,
+    )
+    response.set_cookie(
+        settings.JWT_REFRESH_COOKIE,
+        str(refresh),
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        max_age=7 * 86400,
+    )
+
+
+def _get_active_workspace(request) -> Workspace | None:
+    ws_id = request.headers.get("X-Workspace-Id") or request.query_params.get("workspace_id")
+    qs = Workspace.objects.filter(members__user=request.user)
+    if ws_id:
+        return qs.filter(id=ws_id).first()
+    return qs.first()
+
+
+@api_view(["GET"])
+@permission_classes([permissions.AllowAny])
+def health_check(request):
+    db_status = "ok"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except Exception:
+        db_status = "error"
+
+    return Response(
+        {
+            "status": "ok" if db_status == "ok" else "degraded",
+            "version": "1.0.0",
+            "database": db_status,
+            "gemini_configured": bool(settings.GEMINI_API_KEY),
+            "gmail_configured": bool(settings.GMAIL_CLIENT_ID and settings.GMAIL_REFRESH_TOKEN),
+            "telegram_configured": bool(settings.TELEGRAM_BOT_TOKEN),
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+def register_view(request):
+    email = str(request.data.get("email", "")).strip().lower()
+    password = str(request.data.get("password", ""))
+    full_name = str(request.data.get("full_name", "")).strip() or email.split("@")[0]
+
+    if not email or len(password) < 10:
+        return Response({"detail": "Valid email and password (min 10 chars) are required."}, status=400)
+    if User.objects.filter(email=email).exists():
+        return Response({"detail": "An account with this email already exists."}, status=400)
+
+    with transaction.atomic():
+        user = User.objects.create_user(email=email, password=password, full_name=full_name)
+        base_slug = slugify(full_name) or "workspace"
+        slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
+        ws = Workspace.objects.create(name=f"{full_name}'s Workspace", slug=slug, plan=Workspace.Plan.FREE)
+        WorkspaceMember.objects.create(workspace=ws, user=user, role=WorkspaceMember.Role.OWNER)
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=user.email,
+            action="auth.registered",
+            target=ws.slug,
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+
+    refresh = RefreshToken.for_user(user)
+    resp = Response(
+        {
+            "user": UserSerializer(user).data,
+            "workspaces": WorkspaceSerializer([ws], many=True, context={"request": request}).data,
+        },
+        status=status.HTTP_201_CREATED,
+    )
+    _set_auth_cookies(resp, refresh)
+    return resp
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+def login_view(request):
+    email = str(request.data.get("email", "")).strip().lower()
+    password = str(request.data.get("password", ""))
+    user = authenticate(request, username=email, password=password)
+    if not user:
+        return Response({"detail": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
+
+    refresh = RefreshToken.for_user(user)
+    workspaces = Workspace.objects.filter(members__user=user)
+    resp = Response(
+        {
+            "user": UserSerializer(user).data,
+            "workspaces": WorkspaceSerializer(workspaces, many=True, context={"request": request}).data,
+        }
+    )
+    _set_auth_cookies(resp, refresh)
+    return resp
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+def refresh_view(request):
+    raw_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE)
+    if not raw_refresh:
+        return Response({"detail": "Refresh cookie missing."}, status=401)
+    try:
+        old_refresh = RefreshToken(raw_refresh)
+        user_id = old_refresh["user_id"]
+        user = User.objects.get(id=user_id)
+        new_refresh = RefreshToken.for_user(user)
+    except Exception:
+        return Response({"detail": "Invalid or expired refresh token."}, status=401)
+
+    resp = Response({"detail": "Token refreshed."})
+    _set_auth_cookies(resp, new_refresh)
+    return resp
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+def logout_view(request):
+    resp = Response({"detail": "Signed out."})
+    resp.delete_cookie(settings.JWT_ACCESS_COOKIE)
+    resp.delete_cookie(settings.JWT_REFRESH_COOKIE)
+    return resp
+
+
+@api_view(["GET"])
+def me_view(request):
+    workspaces = Workspace.objects.filter(members__user=request.user)
+    return Response(
+        {
+            "user": UserSerializer(request.user).data,
+            "workspaces": WorkspaceSerializer(workspaces, many=True, context={"request": request}).data,
+        }
+    )
+
+
+class MonitorViewSet(viewsets.ModelViewSet):
+    serializer_class = MonitorSerializer
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
+
+    def get_queryset(self):
+        user_workspaces = Workspace.objects.filter(members__user=self.request.user)
+        ws = _get_active_workspace(self.request)
+        if ws:
+            return Monitor.objects.filter(workspace=ws).order_by("-created_at")
+        return Monitor.objects.filter(workspace__in=user_workspaces).order_by("-created_at")
+
+    def perform_create(self, serializer):
+        ws = _get_active_workspace(self.request)
+        if not ws:
+            raise ValueError("No workspace found.")
+        current_count = Monitor.objects.filter(workspace=ws).count()
+        if current_count >= ws.monitor_limit:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied(f"Plan monitor limit ({ws.monitor_limit}) reached.")
+        monitor = serializer.save(workspace=ws)
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=self.request.user.email,
+            action="monitor.created",
+            target=monitor.name,
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+        )
+
+
+class IncidentViewSet(viewsets.ModelViewSet):
+    serializer_class = IncidentSerializer
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
+
+    def get_queryset(self):
+        ws = _get_active_workspace(self.request)
+        qs = Incident.objects.filter(workspace__members__user=self.request.user)
+        if ws:
+            qs = qs.filter(workspace=ws)
+        return qs.prefetch_related("updates").select_related("monitor").order_by("-started_at")
+
+
+class NotificationViewSet(viewsets.ModelViewSet):
+    serializer_class = NotificationSerializer
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember]
+
+    def get_queryset(self):
+        ws = _get_active_workspace(self.request)
+        qs = Notification.objects.filter(workspace__members__user=self.request.user)
+        if ws:
+            qs = qs.filter(workspace=ws)
+        return qs.order_by("-created_at")
+
+
+class StatusPageViewSet(viewsets.ModelViewSet):
+    serializer_class = StatusPageSerializer
+    permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceWriter]
+
+    def get_queryset(self):
+        ws = _get_active_workspace(self.request)
+        qs = StatusPage.objects.filter(workspace__members__user=self.request.user)
+        if ws:
+            qs = qs.filter(workspace=ws)
+        return qs.prefetch_related("components__monitor")
+
+
+@api_view(["GET"])
+@permission_classes([permissions.AllowAny])
+def public_status_page_view(request, slug: str):
+    """Returns strictly public status data — never private URLs, headers, or credentials."""
+    page = StatusPage.objects.filter(slug=slug, is_public=True).prefetch_related("components__monitor").first()
+    if not page:
+        return Response({"detail": "Status page not found."}, status=404)
+    return Response(StatusPageSerializer(page).data)
+
+
+@api_view(["GET"])
+def analytics_overview_view(request):
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No active workspace."}, status=400)
+    monitors = Monitor.objects.filter(workspace=ws)
+    avg_resp = MonitorCheck.objects.filter(workspace=ws).aggregate(avg=Avg("response_time_ms"))["avg"]
+    return Response(
+        {
+            "total_monitors": monitors.count(),
+            "online": monitors.filter(status=Monitor.Status.ONLINE).count(),
+            "offline": monitors.filter(status=Monitor.Status.OFFLINE).count(),
+            "degraded": monitors.filter(status=Monitor.Status.DEGRADED).count(),
+            "average_response_ms": round(avg_resp, 1) if avg_resp is not None else None,
+            "active_incidents": Incident.objects.filter(workspace=ws).exclude(status=Incident.Status.RESOLVED).count(),
+            "expiring_ssl": SSLCertificate.objects.filter(workspace=ws, days_remaining__lte=14).count(),
+            "monitors": [
+                {
+                    "id": str(m.id),
+                    "name": m.name,
+                    "uptime_24h": calculate_uptime_and_coverage(m, 24),
+                    "uptime_7d": calculate_uptime_and_coverage(m, 24 * 7),
+                    "uptime_30d": calculate_uptime_and_coverage(m, 24 * 30),
+                }
+                for m in monitors
+            ],
+        }
+    )
+
+
+@api_view(["POST"])
+@throttle_classes([ScopedRateThrottle])
+def ai_troubleshoot_view(request):
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No active workspace."}, status=400)
+    error_code = str(request.data.get("error_code", "502")).strip()[:64]
+    summary = str(request.data.get("redacted_summary", "")).strip()
+    try:
+        data = troubleshoot_with_gemini(ws, request.user, error_code, summary)
+        return Response(data)
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=429)
+    except RuntimeError as exc:
+        return Response({"detail": str(exc)}, status=503)
+
+
+ai_troubleshoot_view.throttle_scope = "ai"
+
+
+@api_view(["GET"])
+@permission_classes([HasWorkerServiceToken])
+def automation_queue_readiness(request):
+    now = timezone.now()
+    due_count = Monitor.objects.filter(is_active=True, next_check_at__lte=now).exclude(status=Monitor.Status.PAUSED).count()
+    stale_leases = MonitoringJob.objects.filter(status=MonitoringJob.JobStatus.LEASED, lease_expires_at__lt=now).count()
+    return Response({"status": "ready", "due_monitors": due_count, "stale_leases": stale_leases, "timestamp": now.isoformat()})
+
+
+@api_view(["POST"])
+@permission_classes([HasWorkerServiceToken])
+def automation_claim_jobs(request):
+    """Atomically claims a bounded batch of due checks using expiring leases and idempotency keys."""
+    worker_id = str(request.data.get("worker_id", "cf-scheduler"))[:100]
+    batch_size = min(max(int(request.data.get("batch_size", 10)), 1), 25)
+    now = timezone.now()
+    lease_until = now + timedelta(minutes=3)
+
+    claimed = []
+    with transaction.atomic():
+        # Recover expired leases
+        MonitoringJob.objects.filter(
+            status=MonitoringJob.JobStatus.LEASED,
+            lease_expires_at__lt=now,
+        ).update(status=MonitoringJob.JobStatus.QUEUED, worker_id="", lease_expires_at=None)
+
+        due_monitors = (
+            Monitor.objects.select_for_update(skip_locked=True)
+            .filter(is_active=True, next_check_at__lte=now)
+            .exclude(status=Monitor.Status.PAUSED)
+            .order_by("next_check_at")[:batch_size]
+        )
+
+        for mon in due_monitors:
+            bucket = now.strftime("%Y%m%d%H%M")
+            idem_key = f"{mon.id}:{bucket}"
+            job, created = MonitoringJob.objects.get_or_create(
+                idempotency_key=idem_key,
+                defaults={
+                    "monitor": mon,
+                    "status": MonitoringJob.JobStatus.LEASED,
+                    "worker_id": worker_id,
+                    "lease_expires_at": lease_until,
+                    "attempts": 1,
+                },
+            )
+            if created:
+                mon.next_check_at = now + timedelta(minutes=mon.interval_minutes)
+                mon.save(update_fields=["next_check_at"])
+                claimed.append(
+                    {
+                        "job_id": str(job.id),
+                        "monitor_id": str(mon.id),
+                        "url": mon.url,
+                        "method": mon.http_method,
+                        "timeout_seconds": mon.timeout_seconds,
+                    }
+                )
+
+    return Response({"claimed": claimed, "count": len(claimed), "lease_expires_at": lease_until.isoformat()})
+
+
+@api_view(["POST"])
+@permission_classes([HasWorkerServiceToken])
+def automation_execute_job(request):
+    """Executes a claimed job safely inside Django (keeping credentials and SSRF validation server-side)."""
+    job_id = request.data.get("job_id")
+    job = MonitoringJob.objects.filter(id=job_id).select_related("monitor").first()
+    if not job:
+        return Response({"detail": "Job not found."}, status=404)
+    if job.status == MonitoringJob.JobStatus.COMPLETED:
+        return Response({"detail": "Already completed (idempotent)."})
+
+    try:
+        check = execute_monitor_check(job.monitor)
+        job.status = MonitoringJob.JobStatus.COMPLETED
+        job.completed_at = timezone.now()
+        job.save(update_fields=["status", "completed_at"])
+        return Response({"job_id": str(job.id), "status": check.status, "http_status": check.http_status})
+    except Exception as exc:
+        job.status = MonitoringJob.JobStatus.FAILED
+        job.last_error = str(exc)[:300]
+        job.save(update_fields=["status", "last_error"])
+        return Response({"detail": "Job execution failed."}, status=500)
+
+
+@api_view(["GET"])
+def audit_logs_view(request):
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response([])
+    logs = AuditLog.objects.filter(workspace=ws).order_by("-created_at")[:100]
+    return Response(AuditLogSerializer(logs, many=True).data)
