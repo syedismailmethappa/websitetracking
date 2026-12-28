@@ -54,6 +54,11 @@ class WorkspaceSerializer(serializers.ModelSerializer):
 
 class MonitorSerializer(serializers.ModelSerializer):
     hasCredential = serializers.SerializerMethodField()
+    uptime_24h = serializers.SerializerMethodField()
+    uptime_7d = serializers.SerializerMethodField()
+    uptime_30d = serializers.SerializerMethodField()
+    coverage_percent = serializers.SerializerMethodField()
+    avg_response_ms = serializers.SerializerMethodField()
     credentialHeader = serializers.CharField(write_only=True, required=False, allow_blank=True)
     credentialValue = serializers.CharField(write_only=True, required=False, allow_blank=True)
 
@@ -86,6 +91,11 @@ class MonitorSerializer(serializers.ModelSerializer):
             "last_json_preview",
             "is_active",
             "hasCredential",
+            "uptime_24h",
+            "uptime_7d",
+            "uptime_30d",
+            "coverage_percent",
+            "avg_response_ms",
             "credentialHeader",
             "credentialValue",
         ]
@@ -98,10 +108,51 @@ class MonitorSerializer(serializers.ModelSerializer):
             "last_response_ms",
             "last_error_class",
             "last_json_preview",
+            "uptime_24h",
+            "uptime_7d",
+            "uptime_30d",
+            "coverage_percent",
+            "avg_response_ms",
         ]
 
     def get_hasCredential(self, obj):
         return hasattr(obj, "credential") and obj.credential is not None
+
+    def _stats_cache(self, obj):
+        if not hasattr(self, "_monitor_stats"):
+            self._monitor_stats = {}
+        key = str(obj.id)
+        if key not in self._monitor_stats:
+            from django.db.models import Avg
+            from .services import calculate_uptime_and_coverage
+
+            s24 = calculate_uptime_and_coverage(obj, 24)
+            s7 = calculate_uptime_and_coverage(obj, 24 * 7)
+            s30 = calculate_uptime_and_coverage(obj, 24 * 30)
+            avg_val = obj.checks.aggregate(avg=Avg("response_time_ms"))["avg"]
+            self._monitor_stats[key] = {
+                "uptime_24h": s24["uptime_percent"],
+                "uptime_7d": s7["uptime_percent"],
+                "uptime_30d": s30["uptime_percent"],
+                "coverage_percent": s7["coverage_percent"],
+                "avg_response_ms": round(avg_val) if avg_val is not None else obj.last_response_ms,
+            }
+        return self._monitor_stats[key]
+
+    def get_uptime_24h(self, obj):
+        return self._stats_cache(obj)["uptime_24h"]
+
+    def get_uptime_7d(self, obj):
+        return self._stats_cache(obj)["uptime_7d"]
+
+    def get_uptime_30d(self, obj):
+        return self._stats_cache(obj)["uptime_30d"]
+
+    def get_coverage_percent(self, obj):
+        return self._stats_cache(obj)["coverage_percent"]
+
+    def get_avg_response_ms(self, obj):
+        return self._stats_cache(obj)["avg_response_ms"]
 
     def validate_url(self, value):
         try:
@@ -113,10 +164,52 @@ class MonitorSerializer(serializers.ModelSerializer):
     def validate_custom_headers(self, value):
         return sanitize_headers(value)
 
+    def validate_expected_status_codes(self, value):
+        if not isinstance(value, list) or len(value) == 0:
+            raise serializers.ValidationError("Provide at least one expected HTTP status code (e.g. 200).")
+        cleaned = []
+        for code in value:
+            try:
+                num = int(code)
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(f"Invalid HTTP status code: {code}")
+            if num < 100 or num > 599:
+                raise serializers.ValidationError(f"HTTP status code out of range: {num}")
+            if num not in cleaned:
+                cleaned.append(num)
+        return cleaned
+
     def validate_timeout_seconds(self, value):
         if value < 2 or value > 30:
             raise serializers.ValidationError("Timeout must be between 2 and 30 seconds.")
         return value
+
+    def validate_retry_threshold(self, value):
+        if value < 1 or value > 5:
+            raise serializers.ValidationError("Retry threshold must be between 1 and 5.")
+        return value
+
+    def validate_tags(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Tags must be a list of strings.")
+        return [str(t).strip()[:40] for t in value if str(t).strip()][:15]
+
+    def validate_json_assertions(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("JSON assertions must be a list.")
+        cleaned = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            field = str(item.get("field", "")).strip()[:120]
+            if not field:
+                continue
+            cleaned.append({
+                "field": field,
+                "expectedValue": str(item.get("expectedValue", "")).strip()[:200] if item.get("expectedValue") is not None else "",
+                "required": bool(item.get("required", True)),
+            })
+        return cleaned
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

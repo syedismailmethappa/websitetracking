@@ -8,11 +8,52 @@ export const IS_API_CONFIGURED = API_ORIGIN.length > 0;
 export class ApiError extends Error {
   status: number;
   detail: string;
-  constructor(status: number, detail: string) {
+  fieldErrors: Record<string, string>;
+  constructor(status: number, detail: string, fieldErrors: Record<string, string> = {}) {
     super(detail);
     this.status = status;
     this.detail = detail;
+    this.fieldErrors = fieldErrors;
   }
+}
+
+function parseDrfErrorPayload(
+  payload: unknown,
+  fallback: string
+): { detail: string; fieldErrors: Record<string, string> } {
+  if (!payload || typeof payload !== 'object') {
+    return { detail: fallback, fieldErrors: {} };
+  }
+  const obj = payload as Record<string, unknown>;
+  const fieldErrors: Record<string, string> = {};
+
+  if (typeof obj.detail === 'string' && obj.detail.trim()) {
+    return { detail: obj.detail.trim(), fieldErrors };
+  }
+  if (typeof obj.error === 'string' && obj.error.trim()) {
+    return { detail: obj.error.trim(), fieldErrors };
+  }
+
+  const messages: string[] = [];
+  for (const [key, value] of Object.entries(obj)) {
+    let text = '';
+    if (Array.isArray(value)) {
+      text = value.map((v) => String(v)).join(' ');
+    } else if (typeof value === 'string') {
+      text = value;
+    } else if (value && typeof value === 'object') {
+      text = JSON.stringify(value);
+    }
+    if (text) {
+      fieldErrors[key] = text;
+      messages.push(key === 'non_field_errors' ? text : `${key}: ${text}`);
+    }
+  }
+
+  return {
+    detail: messages.length > 0 ? messages.join(' | ') : fallback,
+    fieldErrors,
+  };
 }
 
 export async function checkBackendHealth(timeoutMs = 3000): Promise<BackendHealth> {
@@ -66,24 +107,32 @@ async function refreshAccessCookie(): Promise<boolean> {
   }
 }
 
+export interface ApiRequestOptions extends RequestInit {
+  workspaceId?: string | null;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: ApiRequestOptions = {},
   retryOnAuth = true
 ): Promise<T> {
   if (!IS_API_CONFIGURED) {
     throw new ApiError(503, 'Django backend origin (VITE_API_ORIGIN) is not configured in Preview Mode.');
   }
 
-  const headers = new Headers(options.headers);
+  const { workspaceId, ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-  if (options.body && !headers.has('Content-Type')) {
+  if (fetchOptions.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
+  }
+  if (workspaceId && !headers.has('X-Workspace-Id')) {
+    headers.set('X-Workspace-Id', workspaceId);
   }
   headers.set('X-Requested-With', 'XMLHttpRequest');
 
   const response = await fetch(`${API_ORIGIN}${path}`, {
-    ...options,
+    ...fetchOptions,
     credentials: 'include',
     headers,
   });
@@ -97,13 +146,16 @@ export async function apiRequest<T>(
 
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
+    let fieldErrors: Record<string, string> = {};
     try {
       const payload = await response.json();
-      detail = payload.detail || payload.error || detail;
+      const parsed = parseDrfErrorPayload(payload, detail);
+      detail = parsed.detail;
+      fieldErrors = parsed.fieldErrors;
     } catch {
       // Keep status fallback
     }
-    throw new ApiError(response.status, detail);
+    throw new ApiError(response.status, detail, fieldErrors);
   }
 
   if (response.status === 204) {

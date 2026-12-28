@@ -149,6 +149,7 @@ REST_FRAMEWORK = {
         "user": "120/minute",
         "ai": "10/minute",
         "monitor_create": "15/hour",
+        "run_check": "20/minute",
     },
 }
 

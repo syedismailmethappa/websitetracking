@@ -8,7 +8,8 @@ from django.db.models import Avg, Q
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import permissions, status, viewsets
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -35,6 +36,7 @@ from .serializers import (
     DNSHistorySerializer,
     DNSRecordSerializer,
     IncidentSerializer,
+    MonitorCheckSerializer,
     MonitorSerializer,
     NotificationSerializer,
     SSLCertificateSerializer,
@@ -207,16 +209,20 @@ class MonitorViewSet(viewsets.ModelViewSet):
         user_workspaces = Workspace.objects.filter(members__user=self.request.user)
         ws = _get_active_workspace(self.request)
         if ws:
-            return Monitor.objects.filter(workspace=ws).order_by("-created_at")
-        return Monitor.objects.filter(workspace__in=user_workspaces).order_by("-created_at")
+            qs = Monitor.objects.filter(workspace=ws)
+        else:
+            qs = Monitor.objects.filter(workspace__in=user_workspaces)
+        monitor_type = self.request.query_params.get("monitor_type")
+        if monitor_type in (Monitor.Type.WEBSITE, Monitor.Type.API):
+            qs = qs.filter(monitor_type=monitor_type)
+        return qs.order_by("-created_at")
 
     def perform_create(self, serializer):
         ws = _get_active_workspace(self.request)
         if not ws:
-            raise ValueError("No workspace found.")
+            raise ValidationError({"detail": "No accessible workspace found for this account."})
         current_count = Monitor.objects.filter(workspace=ws).count()
         if current_count >= ws.monitor_limit:
-            from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied(f"Plan monitor limit ({ws.monitor_limit}) reached.")
         monitor = serializer.save(workspace=ws)
         AuditLog.objects.create(
@@ -226,6 +232,48 @@ class MonitorViewSet(viewsets.ModelViewSet):
             target=monitor.name,
             ip_address=self.request.META.get("REMOTE_ADDR"),
         )
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="run-check",
+        throttle_classes=[ScopedRateThrottle],
+        throttle_scope="run_check",
+    )
+    def run_check(self, request, pk=None):
+        """Executes a real outbound HTTP/API check for this monitor and persists the result."""
+        monitor = self.get_object()
+        membership = WorkspaceMember.objects.filter(
+            workspace=monitor.workspace, user=request.user
+        ).first()
+        if not membership or membership.role == WorkspaceMember.Role.VIEWER:
+            raise PermissionDenied("Viewer role cannot execute manual monitor checks.")
+
+        check = execute_monitor_check(monitor)
+        monitor.refresh_from_db()
+
+        AuditLog.objects.create(
+            workspace=monitor.workspace,
+            actor_email=request.user.email,
+            action="monitor.check_executed",
+            target=f"{monitor.name} ({check.status}, HTTP {check.http_status or 'N/A'})",
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+
+        return Response(
+            {
+                "check": MonitorCheckSerializer(check).data,
+                "monitor": MonitorSerializer(monitor, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=True, methods=["get"], url_path="checks")
+    def checks(self, request, pk=None):
+        """Returns the latest persisted check history rows for this monitor."""
+        monitor = self.get_object()
+        recent = monitor.checks.order_by("-checked_at")[:20]
+        return Response(MonitorCheckSerializer(recent, many=True).data)
 
 
 class IncidentViewSet(viewsets.ModelViewSet):

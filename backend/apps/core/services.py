@@ -275,6 +275,8 @@ def update_monitor_state_and_incidents(monitor: Monitor, check: MonitorCheck, js
                             )
             except IntegrityError:
                 pass  # Partial unique constraint prevented duplicate open incident
+    elif check.status == Monitor.Status.UNKNOWN:
+        monitor.status = Monitor.Status.UNKNOWN
 
     monitor.save()
 

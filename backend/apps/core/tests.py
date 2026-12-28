@@ -114,6 +114,85 @@ class WorkspaceIsolationAndPlanLimitTests(TestCase):
             )
         self.assertEqual(res.status_code, 403)
 
+    def test_create_monitor_persists_in_workspace(self):
+        self.client.force_authenticate(user=self.user_b)
+        with patch("apps.core.serializers.validate_and_resolve_public_url", return_value=("https://example.org/health", ["93.184.216.34"])):
+            res = self.client.post(
+                "/api/v1/monitors/",
+                {
+                    "name": "Example Org Health",
+                    "url": "https://example.org/health",
+                    "monitor_type": "website",
+                    "http_method": "GET",
+                    "expected_status_codes": [200],
+                    "timeout_seconds": 10,
+                    "interval_minutes": 5,
+                    "retry_threshold": 2,
+                    "tags": ["prod"],
+                },
+                HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+                format="json",
+            )
+        self.assertEqual(res.status_code, 201)
+        data = res.json()
+        self.assertEqual(data["name"], "Example Org Health")
+        self.assertTrue(Monitor.objects.filter(id=data["id"], workspace=self.ws_b).exists())
+
+    def test_run_check_persists_real_check_and_updates_monitor(self):
+        self.client.force_authenticate(user=self.user_b)
+
+        def fake_execute(mon):
+            chk = MonitorCheck.objects.create(
+                monitor=mon,
+                workspace=mon.workspace,
+                status=Monitor.Status.ONLINE,
+                http_status=200,
+                response_time_ms=142,
+                dns_ms=12,
+            )
+            update_monitor_state_and_incidents(mon, chk)
+            return chk
+
+        with patch("apps.core.views.execute_monitor_check", side_effect=fake_execute):
+            res = self.client.post(
+                f"/api/v1/monitors/{self.mon_b.id}/run-check/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+            )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["check"]["http_status"], 200)
+        self.assertEqual(body["check"]["response_time_ms"], 142)
+        self.assertEqual(body["monitor"]["last_status_code"], 200)
+        self.assertEqual(body["monitor"]["status"], "online")
+
+        # Persisted check is returned by /checks/
+        hist_res = self.client.get(
+            f"/api/v1/monitors/{self.mon_b.id}/checks/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+        )
+        self.assertEqual(hist_res.status_code, 200)
+        self.assertEqual(len(hist_res.json()), 1)
+
+    def test_run_check_enforces_workspace_isolation_and_viewer_role(self):
+        # Cross-workspace denied
+        self.client.force_authenticate(user=self.user_a)
+        res = self.client.post(
+            f"/api/v1/monitors/{self.mon_b.id}/run-check/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(res.status_code, 404)
+
+        # Viewer role denied
+        viewer = User.objects.create_user(email="viewer@example.com", password="StrongPassword123!", full_name="Viewer")
+        WorkspaceMember.objects.create(workspace=self.ws_b, user=viewer, role=WorkspaceMember.Role.VIEWER)
+        self.client.force_authenticate(user=viewer)
+        res_viewer = self.client.post(
+            f"/api/v1/monitors/{self.mon_b.id}/run-check/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+        )
+        self.assertEqual(res_viewer.status_code, 403)
+
+
 
 class MonitoringLogicTests(TestCase):
     def setUp(self):
