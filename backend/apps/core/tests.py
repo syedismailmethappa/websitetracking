@@ -436,15 +436,18 @@ class JWTAuthenticationFlowTests(TestCase):
         self.assertEqual([m["name"] for m in res_secondary.json()], ["Secondary Monitor"])
 
         # Foreign workspace ID never exposes foreign monitors
-        res_foreign = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID=str(self.ws_foreign.id))
-        self.assertEqual(res_foreign.status_code, 200)
-        foreign_names = [m["name"] for m in res_foreign.json()]
-        self.assertNotIn("Foreign Monitor", foreign_names)
+        # Foreign workspace access must be explicitly denied.
+        res_foreign = self.client.get(
+            "/api/v1/monitors/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_foreign.id),
+        )
+        self.assertEqual(res_foreign.status_code, 403)
+        self.assertNotIn("Foreign Monitor", res_foreign.content.decode())
 
-        # Malformed workspace ID gracefully falls back without 500
+        # Malformed workspace ID must be denied safely.
         res_bad = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID="not-a-valid-uuid")
-        self.assertEqual(res_bad.status_code, 200)
-        self.assertNotIn("Foreign Monitor", [m["name"] for m in res_bad.json()])
+        self.assertEqual(res_bad.status_code, 403)
+        self.assertNotIn("Foreign Monitor", res_bad.content.decode())
 
     def test_cors_allow_headers_and_monitor_throttling_preserved(self):
         allow_headers = {h.lower() for h in settings.CORS_ALLOW_HEADERS}

@@ -359,6 +359,7 @@ class IncidentViewSet(viewsets.ModelViewSet):
 
 
 class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
+    throttle_scope = None
     serializer_class = NotificationSerializer
     permission_classes = [permissions.IsAuthenticated, IsWorkspaceMember]
 
