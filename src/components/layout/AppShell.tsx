@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
@@ -10,6 +10,7 @@ import {
   FileText,
   Globe,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   Moon,
@@ -81,7 +82,16 @@ const ROUTE_TITLES: Record<string, string> = {
 };
 
 export function AppShell() {
-  const { user, workspaces, activeWorkspace, switchWorkspace, logout, mode } = useAuth();
+  const {
+    user,
+    workspaces,
+    activeWorkspace,
+    switchWorkspace,
+    logout,
+    mode,
+    checkingHealth,
+    isAuthenticated,
+  } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
@@ -107,6 +117,21 @@ export function AppShell() {
     await logout();
     navigate('/');
   };
+
+  if (checkingHealth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#080D17] text-slate-600 dark:text-slate-300">
+        <div className="inline-flex items-center gap-2.5 text-sm">
+          <Loader2 className="w-4 h-4 animate-spin text-[#6366F1]" aria-hidden="true" />
+          <span>Verifying workspace session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (mode === 'live' && !isAuthenticated) {
+    return <Navigate to="/login" replace state={{ from: location }} />;
+  }
 
   return (
     <div className="min-h-screen flex bg-slate-50 dark:bg-[#080D17] text-slate-900 dark:text-slate-100">

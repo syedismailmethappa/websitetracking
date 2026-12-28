@@ -143,7 +143,7 @@ function parseStatusCodes(input: string): number[] | null {
 }
 
 export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
-  const { mode, activeWorkspace } = useAuth();
+  const { mode, activeWorkspace, isAuthenticated, checkingHealth } = useAuth();
   const queryClient = useQueryClient();
   const isLive = mode === 'live';
 
@@ -180,10 +180,12 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
 
   const monitorsQueryKey = ['monitors', activeWorkspace?.id ?? 'default', defaultType] as const;
 
-  // Fetch real monitors from Django when live
+  // Fetch real monitors from Django when live and authenticated
   const monitorsQuery = useQuery({
     queryKey: monitorsQueryKey,
-    enabled: isLive,
+    enabled: isLive && isAuthenticated && !checkingHealth,
+    retry: (failureCount, err) =>
+      !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
     queryFn: async () => {
       const payload = await apiRequest<ApiMonitorPayload[] | { results: ApiMonitorPayload[] }>(
         `/api/v1/monitors/?monitor_type=${defaultType}`,
@@ -194,10 +196,12 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
     },
   });
 
-  // Fetch real persisted checks for inspected monitor when live
+  // Fetch real persisted checks for inspected monitor when live and authenticated
   const checksQuery = useQuery({
     queryKey: ['monitor-checks', activeWorkspace?.id ?? 'default', selectedMonitor?.id ?? 'none'],
-    enabled: isLive && Boolean(selectedMonitor?.id),
+    enabled: isLive && isAuthenticated && !checkingHealth && Boolean(selectedMonitor?.id),
+    retry: (failureCount, err) =>
+      !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
     queryFn: async () => {
       const monitorId = selectedMonitor!.id;
       const rows = await apiRequest<ApiMonitorCheckPayload[]>(

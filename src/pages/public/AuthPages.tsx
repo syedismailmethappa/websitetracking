@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { BrandMark } from '../../components/common/BrandMark';
 import { useAuth } from '../../contexts/AuthContext';
@@ -31,20 +31,28 @@ function AuthLayout({ title, subtitle, children }: { title: string; subtitle: st
 }
 
 export function LoginPage() {
-  const { login, mode, enterPreviewMode } = useAuth();
+  const { login, mode, enterPreviewMode, sessionExpired, clearSessionExpired } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const requestedPath = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  const redirectTo =
+    requestedPath?.pathname && requestedPath.pathname.startsWith('/app')
+      ? `${requestedPath.pathname}${requestedPath.search || ''}`
+      : '/app';
+
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    clearSessionExpired();
     setSubmitting(true);
     try {
       await login(email, password);
-      navigate('/app');
+      navigate(redirectTo, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed.');
     } finally {
@@ -55,6 +63,16 @@ export function LoginPage() {
   return (
     <AuthLayout title="Sign in" subtitle="Access your workspace monitors, incidents, and alerts.">
       <form onSubmit={onSubmit} className="space-y-4">
+        {sessionExpired && mode === 'live' && !error && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>Your session expired. Please sign in again to continue.</span>
+          </div>
+        )}
+
         {error && (
           <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-50 dark:bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />

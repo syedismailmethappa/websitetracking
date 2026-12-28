@@ -1,7 +1,60 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, checkBackendHealth } from '../lib/api';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiRequest, checkBackendHealth, setAuthFailureHandler } from '../lib/api';
 import { DEMO_USER, DEMO_WORKSPACES } from '../lib/demoData';
 import type { BackendHealth, User, Workspace } from '../types';
+
+const WORKSPACE_STORAGE_KEY = 'pulsewatch-active-workspace-id';
+const LEGACY_TOKEN_KEYS = [
+  'access',
+  'refresh',
+  'access_token',
+  'refresh_token',
+  'jwt',
+  'token',
+  'pulsewatch-token',
+  'pulsewatch-access',
+  'pulsewatch-refresh',
+];
+
+function purgeLegacyTokenStorage(): void {
+  try {
+    for (const key of LEGACY_TOKEN_KEYS) {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readStoredWorkspaceId(): string {
+  try {
+    return localStorage.getItem(WORKSPACE_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function persistWorkspaceId(workspaceId: string): void {
+  try {
+    if (workspaceId) {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceId);
+    } else {
+      localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function resolveValidWorkspaceId(available: Workspace[], preferredId?: string): string {
+  if (available.length === 0) return '';
+  if (preferredId && available.some((w) => w.id === preferredId)) {
+    return preferredId;
+  }
+  return available[0].id;
+}
 
 interface AuthContextValue {
   mode: 'live' | 'preview';
@@ -11,6 +64,8 @@ interface AuthContextValue {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   isAuthenticated: boolean;
+  sessionExpired: boolean;
+  clearSessionExpired: () => void;
   switchWorkspace: (workspaceId: string) => void;
   enterPreviewMode: () => void;
   login: (email: string, password: string) => Promise<void>;
@@ -22,14 +77,55 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [checkingHealth, setCheckingHealth] = useState(true);
   const [health, setHealth] = useState<BackendHealth>({ status: 'unavailable' });
   const [mode, setMode] = useState<'live' | 'preview'>('preview');
   const [user, setUser] = useState<User | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const hadSessionRef = useRef(false);
+
+  const clearSessionState = useCallback(
+    (markExpired = false) => {
+      purgeLegacyTokenStorage();
+      persistWorkspaceId('');
+      hadSessionRef.current = false;
+      setUser(null);
+      setWorkspaces([]);
+      setActiveWorkspaceId('');
+      setSessionExpired(markExpired);
+      queryClient.clear();
+    },
+    [queryClient]
+  );
+
+  // Register global auth failure handler so failed refresh clears invalid state once
+  useEffect(() => {
+    setAuthFailureHandler(() => {
+      clearSessionState(hadSessionRef.current);
+    });
+    return () => setAuthFailureHandler(null);
+  }, [clearSessionState]);
+
+  const applyAuthenticatedSession = useCallback(
+    (nextUser: User, nextWorkspaces: Workspace[]) => {
+      purgeLegacyTokenStorage();
+      const storedWsId = readStoredWorkspaceId();
+      const validWsId = resolveValidWorkspaceId(nextWorkspaces, storedWsId);
+      hadSessionRef.current = true;
+      setUser(nextUser);
+      setWorkspaces(nextWorkspaces);
+      setActiveWorkspaceId(validWsId);
+      persistWorkspaceId(validWsId);
+      setSessionExpired(false);
+    },
+    []
+  );
 
   const bootstrap = useCallback(async () => {
+    purgeLegacyTokenStorage();
     setCheckingHealth(true);
     const status = await checkBackendHealth();
     setHealth(status);
@@ -37,25 +133,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (status.status === 'ok' || status.status === 'degraded') {
       setMode('live');
       try {
-        const me = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/me/', {}, false);
-        setUser(me.user);
-        setWorkspaces(me.workspaces);
-        if (me.workspaces.length > 0) {
-          setActiveWorkspaceId((prev) => prev || me.workspaces[0].id);
-        }
+        // retryOnAuth=true allows a single refresh rotation if access cookie expired while refresh cookie is valid
+        const me = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/me/', {}, true);
+        applyAuthenticatedSession(me.user, me.workspaces);
       } catch {
-        setUser(null);
-        setWorkspaces([]);
+        clearSessionState(false);
       }
     } else {
       setMode('preview');
-      // Provide honest Preview Mode read-only session
       setUser(DEMO_USER);
       setWorkspaces(DEMO_WORKSPACES);
       setActiveWorkspaceId(DEMO_WORKSPACES[0].id);
+      setSessionExpired(false);
     }
     setCheckingHealth(false);
-  }, []);
+  }, [applyAuthenticatedSession, clearSessionState]);
 
   useEffect(() => {
     void bootstrap();
@@ -66,10 +158,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(DEMO_USER);
     setWorkspaces(DEMO_WORKSPACES);
     setActiveWorkspaceId(DEMO_WORKSPACES[0].id);
+    setSessionExpired(false);
   };
 
   const switchWorkspace = (workspaceId: string) => {
+    if (!workspaces.some((w) => w.id === workspaceId)) return;
     setActiveWorkspaceId(workspaceId);
+    if (mode === 'live') {
+      persistWorkspaceId(workspaceId);
+    }
   };
 
   const login = async (email: string, password: string) => {
@@ -77,15 +174,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       enterPreviewMode();
       return;
     }
-    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/login/', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
-    setUser(res.user);
-    setWorkspaces(res.workspaces);
-    if (res.workspaces.length > 0) {
-      setActiveWorkspaceId(res.workspaces[0].id);
-    }
+    purgeLegacyTokenStorage();
+    queryClient.clear();
+    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>(
+      '/api/v1/auth/login/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      },
+      false
+    );
+    applyAuthenticatedSession(res.user, res.workspaces);
   };
 
   const register = async (fullName: string, email: string, password: string) => {
@@ -93,15 +192,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       enterPreviewMode();
       return;
     }
-    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/register/', {
-      method: 'POST',
-      body: JSON.stringify({ full_name: fullName, email, password }),
-    });
-    setUser(res.user);
-    setWorkspaces(res.workspaces);
-    if (res.workspaces.length > 0) {
-      setActiveWorkspaceId(res.workspaces[0].id);
-    }
+    purgeLegacyTokenStorage();
+    queryClient.clear();
+    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>(
+      '/api/v1/auth/register/',
+      {
+        method: 'POST',
+        body: JSON.stringify({ full_name: fullName, email, password }),
+      },
+      false
+    );
+    applyAuthenticatedSession(res.user, res.workspaces);
   };
 
   const logout = async () => {
@@ -109,12 +210,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await apiRequest('/api/v1/auth/logout/', { method: 'POST' }, false);
       } catch {
-        // Ignore logout network error
+        // Always clear local session even if backend call fails
       }
     }
-    setUser(null);
-    setWorkspaces([]);
-    setActiveWorkspaceId('');
+    clearSessionState(false);
   };
 
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
@@ -129,6 +228,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         workspaces,
         activeWorkspace,
         isAuthenticated: Boolean(user),
+        sessionExpired,
+        clearSessionExpired: () => setSessionExpired(false),
         switchWorkspace,
         enterPreviewMode,
         login,

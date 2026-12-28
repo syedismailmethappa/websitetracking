@@ -5,6 +5,22 @@ const configuredOrigin = (import.meta.env.VITE_API_ORIGIN as string | undefined)
 export const API_ORIGIN = configuredOrigin.replace(/\/+$/, '');
 export const IS_API_CONFIGURED = API_ORIGIN.length > 0;
 
+const AUTH_EXEMPT_PATHS = [
+  '/api/health/',
+  '/api/v1/auth/login/',
+  '/api/v1/auth/register/',
+  '/api/v1/auth/refresh/',
+  '/api/v1/auth/logout/',
+  '/api/v1/auth/forgot-password/',
+];
+
+let onAuthFailureHandler: (() => void) | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function setAuthFailureHandler(handler: (() => void) | null): void {
+  onAuthFailureHandler = handler;
+}
+
 export class ApiError extends Error {
   status: number;
   detail: string;
@@ -15,6 +31,10 @@ export class ApiError extends Error {
     this.detail = detail;
     this.fieldErrors = fieldErrors;
   }
+}
+
+function isAuthExemptPath(path: string): boolean {
+  return AUTH_EXEMPT_PATHS.some((exempt) => path.startsWith(exempt));
 }
 
 function parseDrfErrorPayload(
@@ -65,9 +85,10 @@ export async function checkBackendHealth(timeoutMs = 3000): Promise<BackendHealt
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    // Public health endpoint: never send Authorization header or stale cookies
     const res = await fetch(`${API_ORIGIN}/api/health/`, {
       method: 'GET',
-      credentials: 'include',
+      credentials: 'omit',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
@@ -90,13 +111,15 @@ export async function checkBackendHealth(timeoutMs = 3000): Promise<BackendHealt
   }
 }
 
-async function refreshAccessCookie(): Promise<boolean> {
+async function performRefreshRequest(): Promise<boolean> {
   if (!IS_API_CONFIGURED) return false;
   try {
+    // Never send an Authorization header on refresh; rely solely on the HttpOnly refresh cookie
     const res = await fetch(`${API_ORIGIN}/api/v1/auth/refresh/`, {
       method: 'POST',
       credentials: 'include',
       headers: {
+        Accept: 'application/json',
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
       },
@@ -105,6 +128,15 @@ async function refreshAccessCookie(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function refreshAccessCookieOnce(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = performRefreshRequest().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 export interface ApiRequestOptions extends RequestInit {
@@ -126,21 +158,33 @@ export async function apiRequest<T>(
   if (fetchOptions.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (workspaceId && !headers.has('X-Workspace-Id')) {
+  headers.set('X-Requested-With', 'XMLHttpRequest');
+
+  const isAuthExempt = isAuthExemptPath(path);
+  if (isAuthExempt) {
+    // Never send a stale Authorization header or workspace header on auth/health endpoints
+    headers.delete('Authorization');
+    headers.delete('X-Workspace-Id');
+  } else if (workspaceId && !headers.has('X-Workspace-Id')) {
     headers.set('X-Workspace-Id', workspaceId);
   }
-  headers.set('X-Requested-With', 'XMLHttpRequest');
 
   const response = await fetch(`${API_ORIGIN}${path}`, {
     ...fetchOptions,
-    credentials: 'include',
+    credentials: path.startsWith('/api/health/') ? 'omit' : 'include',
     headers,
   });
 
-  if (response.status === 401 && retryOnAuth && !path.includes('/auth/refresh/')) {
-    const refreshed = await refreshAccessCookie();
-    if (refreshed) {
-      return apiRequest<T>(path, options, false);
+  // Attempt single deduplicated refresh on 401 for protected endpoints only
+  if (response.status === 401 && !isAuthExempt) {
+    if (retryOnAuth) {
+      const refreshed = await refreshAccessCookieOnce();
+      if (refreshed) {
+        return apiRequest<T>(path, options, false);
+      }
+    }
+    if (onAuthFailureHandler) {
+      onAuthFailureHandler();
     }
   }
 

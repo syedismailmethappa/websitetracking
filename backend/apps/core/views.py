@@ -8,10 +8,17 @@ from django.db.models import Avg, Q
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import permissions, status, viewsets
-from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
+from rest_framework.decorators import (
+    action,
+    api_view,
+    authentication_classes,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import (
@@ -52,24 +59,46 @@ from .services import (
 )
 
 
+def _cookie_kwargs() -> dict:
+    return {
+        "httponly": True,
+        "secure": not settings.DEBUG,
+        "samesite": "None" if not settings.DEBUG else "Lax",
+        "path": getattr(settings, "JWT_COOKIE_PATH", "/"),
+    }
+
+
 def _set_auth_cookies(response: Response, refresh: RefreshToken) -> None:
-    secure = not settings.DEBUG
-    samesite = "None" if not settings.DEBUG else "Lax"
+    kwargs = _cookie_kwargs()
     response.set_cookie(
         settings.JWT_ACCESS_COOKIE,
         str(refresh.access_token),
-        httponly=True,
-        secure=secure,
-        samesite=samesite,
-        max_age=900,
+        max_age=int(settings.SIMPLE_JWT["ACCESS_TOKEN_LIFETIME"].total_seconds()),
+        **kwargs,
     )
     response.set_cookie(
         settings.JWT_REFRESH_COOKIE,
         str(refresh),
-        httponly=True,
-        secure=secure,
-        samesite=samesite,
-        max_age=7 * 86400,
+        max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
+        **kwargs,
+    )
+
+
+def _clear_auth_cookies(response: Response) -> None:
+    kwargs = _cookie_kwargs()
+    response.set_cookie(
+        settings.JWT_ACCESS_COOKIE,
+        "",
+        max_age=0,
+        expires="Thu, 01 Jan 1970 00:00:00 GMT",
+        **kwargs,
+    )
+    response.set_cookie(
+        settings.JWT_REFRESH_COOKIE,
+        "",
+        max_age=0,
+        expires="Thu, 01 Jan 1970 00:00:00 GMT",
+        **kwargs,
     )
 
 
@@ -77,11 +106,16 @@ def _get_active_workspace(request) -> Workspace | None:
     ws_id = request.headers.get("X-Workspace-Id") or request.query_params.get("workspace_id")
     qs = Workspace.objects.filter(members__user=request.user)
     if ws_id:
-        return qs.filter(id=ws_id).first()
+        try:
+            parsed_id = uuid.UUID(str(ws_id).strip())
+        except (ValueError, TypeError, AttributeError):
+            return qs.first()
+        return qs.filter(id=parsed_id).first()
     return qs.first()
 
 
 @api_view(["GET"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def health_check(request):
     db_status = "ok"
@@ -104,6 +138,7 @@ def health_check(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def register_view(request):
     email = str(request.data.get("email", "")).strip().lower()
@@ -142,6 +177,7 @@ def register_view(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def login_view(request):
     email = str(request.data.get("email", "")).strip().lower()
@@ -163,30 +199,43 @@ def login_view(request):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def refresh_view(request):
+    """
+    Validates refresh token cookie independently of any expired access cookie.
+    Rotates both access and refresh cookies on success, or clears stale cookies on failure.
+    """
     raw_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE)
     if not raw_refresh:
-        return Response({"detail": "Refresh cookie missing."}, status=401)
+        resp = Response({"detail": "Refresh token missing. Please sign in again."}, status=status.HTTP_401_UNAUTHORIZED)
+        _clear_auth_cookies(resp)
+        return resp
     try:
         old_refresh = RefreshToken(raw_refresh)
-        user_id = old_refresh["user_id"]
-        user = User.objects.get(id=user_id)
+        if old_refresh.get("token_type") != "refresh":
+            raise TokenError("Invalid token type for refresh.")
+        user_id = old_refresh.get(settings.SIMPLE_JWT.get("USER_ID_CLAIM", "user_id"))
+        if not user_id:
+            raise TokenError("Refresh token missing subject claim.")
+        user = User.objects.get(id=user_id, is_active=True)
         new_refresh = RefreshToken.for_user(user)
-    except Exception:
-        return Response({"detail": "Invalid or expired refresh token."}, status=401)
+    except (TokenError, User.DoesNotExist, ValueError, TypeError):
+        resp = Response({"detail": "Invalid or expired refresh token. Please sign in again."}, status=status.HTTP_401_UNAUTHORIZED)
+        _clear_auth_cookies(resp)
+        return resp
 
-    resp = Response({"detail": "Token refreshed."})
+    resp = Response({"detail": "Token refreshed."}, status=status.HTTP_200_OK)
     _set_auth_cookies(resp, new_refresh)
     return resp
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def logout_view(request):
-    resp = Response({"detail": "Signed out."})
-    resp.delete_cookie(settings.JWT_ACCESS_COOKIE)
-    resp.delete_cookie(settings.JWT_REFRESH_COOKIE)
+    resp = Response({"detail": "Signed out."}, status=status.HTTP_200_OK)
+    _clear_auth_cookies(resp)
     return resp
 
 
@@ -237,7 +286,7 @@ class MonitorViewSet(viewsets.ModelViewSet):
         detail=True,
         methods=["post"],
         url_path="run-check",
-        throttle_classes=[ScopedRateThrottle],
+        throttle_classes=[UserRateThrottle, ScopedRateThrottle],
         throttle_scope="run_check",
     )
     def run_check(self, request, pk=None):
@@ -313,6 +362,7 @@ class StatusPageViewSet(viewsets.ModelViewSet):
 
 
 @api_view(["GET"])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def public_status_page_view(request, slug: str):
     """Returns strictly public status data — never private URLs, headers, or credentials."""

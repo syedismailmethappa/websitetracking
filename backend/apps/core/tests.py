@@ -1,9 +1,12 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.core.models import (
     Incident,
@@ -260,3 +263,202 @@ class MonitoringLogicTests(TestCase):
         MonitoringJob.objects.create(monitor=self.mon, idempotency_key="unique-job-1")
         with self.assertRaises(Exception):
             MonitoringJob.objects.create(monitor=self.mon, idempotency_key="unique-job-1")
+
+
+class JWTAuthenticationFlowTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="jwt-user@example.com",
+            password="StrongPassword123!",
+            full_name="JWT User",
+        )
+        self.other_user = User.objects.create_user(
+            email="other-user@example.com",
+            password="StrongPassword123!",
+            full_name="Other User",
+        )
+        self.ws_primary = Workspace.objects.create(name="Primary WS", slug="primary-ws", monitor_limit=10)
+        self.ws_secondary = Workspace.objects.create(name="Secondary WS", slug="secondary-ws", monitor_limit=10)
+        self.ws_foreign = Workspace.objects.create(name="Foreign WS", slug="foreign-ws", monitor_limit=10)
+
+        WorkspaceMember.objects.create(
+            workspace=self.ws_primary, user=self.user, role=WorkspaceMember.Role.OWNER
+        )
+        WorkspaceMember.objects.create(
+            workspace=self.ws_secondary, user=self.user, role=WorkspaceMember.Role.OWNER
+        )
+        WorkspaceMember.objects.create(
+            workspace=self.ws_foreign, user=self.other_user, role=WorkspaceMember.Role.OWNER
+        )
+
+        Monitor.objects.create(workspace=self.ws_primary, name="Primary Monitor", url="https://93.184.216.34")
+        Monitor.objects.create(workspace=self.ws_secondary, name="Secondary Monitor", url="https://93.184.216.34")
+        Monitor.objects.create(workspace=self.ws_foreign, name="Foreign Monitor", url="https://93.184.216.34")
+
+    def _make_expired_access_token(self) -> str:
+        token = AccessToken.for_user(self.user)
+        token.set_exp(from_time=timezone.now() - timedelta(hours=2), lifetime=timedelta(minutes=15))
+        return str(token)
+
+    def _make_expired_refresh_token(self) -> str:
+        token = RefreshToken.for_user(self.user)
+        token.set_exp(from_time=timezone.now() - timedelta(days=10), lifetime=timedelta(days=7))
+        return str(token)
+
+    def test_health_endpoint_is_public_even_with_invalid_credentials(self):
+        self.client.cookies[settings.JWT_ACCESS_COOKIE] = self._make_expired_access_token()
+        res = self.client.get("/api/health/", HTTP_AUTHORIZATION="Bearer totally-invalid-token")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(res.json()["status"], ("ok", "degraded"))
+
+    def test_login_sets_httponly_cookies_and_replaces_stale_credentials(self):
+        self.client.cookies[settings.JWT_ACCESS_COOKIE] = "stale.invalid.access"
+        self.client.cookies[settings.JWT_REFRESH_COOKIE] = "stale.invalid.refresh"
+
+        res = self.client.post(
+            "/api/v1/auth/login/",
+            {"email": "jwt-user@example.com", "password": "StrongPassword123!"},
+            HTTP_AUTHORIZATION="Bearer stale-token",
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(settings.JWT_ACCESS_COOKIE, res.cookies)
+        self.assertIn(settings.JWT_REFRESH_COOKIE, res.cookies)
+
+        access_cookie = res.cookies[settings.JWT_ACCESS_COOKIE]
+        refresh_cookie = res.cookies[settings.JWT_REFRESH_COOKIE]
+        self.assertTrue(access_cookie["httponly"])
+        self.assertTrue(refresh_cookie["httponly"])
+        self.assertEqual(access_cookie["path"], "/")
+        self.assertEqual(refresh_cookie["path"], "/")
+        self.assertNotEqual(access_cookie.value, "stale.invalid.access")
+        self.assertNotEqual(refresh_cookie.value, "stale.invalid.refresh")
+
+        body = res.json()
+        self.assertEqual(body["user"]["email"], "jwt-user@example.com")
+        self.assertEqual(len(body["workspaces"]), 2)
+
+    def test_protected_endpoints_reject_missing_invalid_and_expired_tokens(self):
+        for endpoint in ("/api/v1/auth/me/", "/api/v1/monitors/"):
+            # Missing cookie
+            self.client.cookies.clear()
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+
+            # Malformed cookie
+            self.client.cookies[settings.JWT_ACCESS_COOKIE] = "not-a-valid-jwt"
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+
+            # Expired access cookie
+            self.client.cookies[settings.JWT_ACCESS_COOKIE] = self._make_expired_access_token()
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+
+            # Refresh token mistakenly used as access cookie
+            self.client.cookies[settings.JWT_ACCESS_COOKIE] = str(RefreshToken.for_user(self.user))
+            self.assertEqual(self.client.get(endpoint).status_code, 401)
+
+    def test_refresh_rotates_cookies_independently_of_expired_access_token(self):
+        expired_access = self._make_expired_access_token()
+        valid_refresh = str(RefreshToken.for_user(self.user))
+
+        self.client.cookies[settings.JWT_ACCESS_COOKIE] = expired_access
+        self.client.cookies[settings.JWT_REFRESH_COOKIE] = valid_refresh
+
+        # Initial protected call returns 401 because access token expired
+        first_res = self.client.get("/api/v1/monitors/")
+        self.assertEqual(first_res.status_code, 401)
+
+        # Refresh succeeds even while expired access cookie & stale Authorization header are present
+        refresh_res = self.client.post(
+            "/api/v1/auth/refresh/",
+            HTTP_AUTHORIZATION=f"Bearer {expired_access}",
+        )
+        self.assertEqual(refresh_res.status_code, 200)
+        new_access = refresh_res.cookies[settings.JWT_ACCESS_COOKIE].value
+        new_refresh = refresh_res.cookies[settings.JWT_REFRESH_COOKIE].value
+        self.assertTrue(new_access)
+        self.assertTrue(new_refresh)
+        self.assertNotEqual(new_access, expired_access)
+
+        # Retry protected call with rotated cookies succeeds
+        self.client.cookies[settings.JWT_ACCESS_COOKIE] = new_access
+        self.client.cookies[settings.JWT_REFRESH_COOKIE] = new_refresh
+        retry_res = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID=str(self.ws_primary.id))
+        self.assertEqual(retry_res.status_code, 200)
+        self.assertEqual([m["name"] for m in retry_res.json()], ["Primary Monitor"])
+
+    def test_refresh_rejects_access_token_invalid_or_expired_and_clears_cookies(self):
+        bad_refresh_values = [
+            "",
+            "corrupted-token",
+            str(AccessToken.for_user(self.user)),
+            self._make_expired_refresh_token(),
+        ]
+        for bad_val in bad_refresh_values:
+            self.client.cookies.clear()
+            if bad_val:
+                self.client.cookies[settings.JWT_REFRESH_COOKIE] = bad_val
+            self.client.cookies[settings.JWT_ACCESS_COOKIE] = self._make_expired_access_token()
+
+            res = self.client.post("/api/v1/auth/refresh/")
+            self.assertEqual(res.status_code, 401)
+            self.assertEqual(res.cookies[settings.JWT_ACCESS_COOKIE].value, "")
+            self.assertEqual(str(res.cookies[settings.JWT_ACCESS_COOKIE]["max-age"]), "0")
+            self.assertEqual(res.cookies[settings.JWT_REFRESH_COOKIE].value, "")
+            self.assertEqual(str(res.cookies[settings.JWT_REFRESH_COOKIE]["max-age"]), "0")
+
+    def test_logout_clears_cookies_even_when_expired(self):
+        self.client.cookies[settings.JWT_ACCESS_COOKIE] = self._make_expired_access_token()
+        self.client.cookies[settings.JWT_REFRESH_COOKIE] = self._make_expired_refresh_token()
+        res = self.client.post("/api/v1/auth/logout/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.cookies[settings.JWT_ACCESS_COOKIE].value, "")
+        self.assertEqual(str(res.cookies[settings.JWT_ACCESS_COOKIE]["max-age"]), "0")
+        self.assertEqual(res.cookies[settings.JWT_REFRESH_COOKIE].value, "")
+        self.assertEqual(str(res.cookies[settings.JWT_REFRESH_COOKIE]["max-age"]), "0")
+
+    def test_workspace_selection_and_isolation_with_jwt_cookie(self):
+        login_res = self.client.post(
+            "/api/v1/auth/login/",
+            {"email": "jwt-user@example.com", "password": "StrongPassword123!"},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+        # Select primary workspace
+        res_primary = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID=str(self.ws_primary.id))
+        self.assertEqual(res_primary.status_code, 200)
+        self.assertEqual([m["name"] for m in res_primary.json()], ["Primary Monitor"])
+
+        # Select secondary workspace
+        res_secondary = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID=str(self.ws_secondary.id))
+        self.assertEqual(res_secondary.status_code, 200)
+        self.assertEqual([m["name"] for m in res_secondary.json()], ["Secondary Monitor"])
+
+        # Foreign workspace ID never exposes foreign monitors
+        res_foreign = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID=str(self.ws_foreign.id))
+        self.assertEqual(res_foreign.status_code, 200)
+        foreign_names = [m["name"] for m in res_foreign.json()]
+        self.assertNotIn("Foreign Monitor", foreign_names)
+
+        # Malformed workspace ID gracefully falls back without 500
+        res_bad = self.client.get("/api/v1/monitors/", HTTP_X_WORKSPACE_ID="not-a-valid-uuid")
+        self.assertEqual(res_bad.status_code, 200)
+        self.assertNotIn("Foreign Monitor", [m["name"] for m in res_bad.json()])
+
+    def test_cors_allow_headers_and_monitor_throttling_preserved(self):
+        allow_headers = {h.lower() for h in settings.CORS_ALLOW_HEADERS}
+        self.assertIn("x-workspace-id", allow_headers)
+        self.assertIn("x-requested-with", allow_headers)
+
+        from apps.core.views import MonitorViewSet
+
+        self.assertIn(
+            "rest_framework.throttling.UserRateThrottle",
+            settings.REST_FRAMEWORK["DEFAULT_THROTTLE_CLASSES"],
+        )
+        run_check_throttles = MonitorViewSet.run_check.kwargs.get("throttle_classes", [])
+        self.assertIn(UserRateThrottle, run_check_throttles)
+        self.assertIn(ScopedRateThrottle, run_check_throttles)
+        self.assertEqual(MonitorViewSet.run_check.kwargs.get("throttle_scope"), "run_check")
+
