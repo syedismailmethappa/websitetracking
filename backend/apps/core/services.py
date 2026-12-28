@@ -83,12 +83,28 @@ def validate_json_assertions(body_text: str, assertions: list[dict]) -> tuple[bo
     return True, ""
 
 
+def sanitize_url_snapshot(raw_url: str | None) -> str:
+    """Strips userinfo, query parameters, and fragments before persisting URL snapshots."""
+    if not raw_url:
+        return ""
+    try:
+        parsed = urlparse(str(raw_url).strip())
+        if not parsed.scheme or not parsed.hostname:
+            return redact_secrets(str(raw_url))[:500]
+        netloc = parsed.hostname
+        if parsed.port:
+            netloc = f"{netloc}:{parsed.port}"
+        return urlunparse((parsed.scheme, netloc, parsed.path or "/", "", "", ""))[:500]
+    except Exception:
+        return redact_secrets(str(raw_url))[:500]
+
+
 def execute_monitor_check(monitor: Monitor) -> MonitorCheck:
     """
     Executes a single safe outbound HTTP/HTTPS monitor check with:
     - Public IP validation (IPv4/IPv6) on every hop
     - Strict TLS certificate and hostname verification
-    - Credential origin-pinning (never forwarded to redirect targets on different origins)
+    - Credential origin-pinning (never forwarded to redirect targets or mismatched origins)
     - Bounded response size & timeouts
     """
     start_ns = time.monotonic_ns()
@@ -100,15 +116,19 @@ def execute_monitor_check(monitor: Monitor) -> MonitorCheck:
     status = Monitor.Status.OFFLINE
 
     current_url = monitor.url
-    original_origin = f"{urlparse(monitor.url).scheme}://{urlparse(monitor.url).netloc}".lower()
+    parsed_original = urlparse(monitor.url)
+    original_origin = f"{parsed_original.scheme}://{parsed_original.netloc}".lower()
 
     base_headers = sanitize_headers(monitor.custom_headers)
     cred_header = None
+    cred_allowed_origin = None
     if hasattr(monitor, "credential") and monitor.credential:
-        try:
-            cred_header = (monitor.credential.header_name, decrypt_secret(monitor.credential.encrypted_value))
-        except Exception:
-            cred_header = None
+        cred_allowed_origin = (monitor.credential.allowed_origin or "").strip().lower()
+        if cred_allowed_origin == original_origin:
+            try:
+                cred_header = (monitor.credential.header_name, decrypt_secret(monitor.credential.encrypted_value))
+            except Exception:
+                cred_header = None
 
     try:
         for _ in range(MAX_REDIRECTS + 1):
@@ -122,7 +142,7 @@ def execute_monitor_check(monitor: Monitor) -> MonitorCheck:
 
             headers = dict(base_headers)
             headers["User-Agent"] = "PulseWatchAI-Monitor/1.0"
-            if cred_header and hop_origin == original_origin:
+            if cred_header and hop_origin == original_origin and hop_origin == cred_allowed_origin:
                 headers[cred_header[0]] = cred_header[1]
 
             with httpx.Client(
@@ -194,6 +214,7 @@ def execute_monitor_check(monitor: Monitor) -> MonitorCheck:
         dns_ms=dns_ms,
         tls_ms=tls_ms,
         error_classification=error_class,
+        target_url_snapshot=sanitize_url_snapshot(monitor.url),
         checked_at=timezone.now(),
     )
 
@@ -205,13 +226,27 @@ def update_monitor_state_and_incidents(monitor: Monitor, check: MonitorCheck, js
     """Evaluates retry/recovery thresholds and prevents duplicate open incidents."""
     now = timezone.now()
     monitor.last_checked_at = check.checked_at
-    monitor.next_check_at = now + timedelta(minutes=monitor.interval_minutes)
     monitor.last_status_code = check.http_status
     monitor.last_response_ms = check.response_time_ms
     monitor.last_error_class = check.error_classification
     if json_preview:
         monitor.last_json_preview = json_preview
 
+    # Preserve paused state on manual checks — do not unpause or emit automated alerts.
+    if monitor.status == Monitor.Status.PAUSED or not monitor.is_active:
+        monitor.save(
+            update_fields=[
+                "last_checked_at",
+                "last_status_code",
+                "last_response_ms",
+                "last_error_class",
+                "last_json_preview",
+                "updated_at",
+            ]
+        )
+        return
+
+    monitor.next_check_at = now + timedelta(minutes=monitor.interval_minutes)
     previous_status = monitor.status
     if check.status == Monitor.Status.ONLINE:
         monitor.consecutive_failures = 0
@@ -543,12 +578,20 @@ def check_dns_records(workspace, domain: str) -> list[DNSRecord]:
 
 
 def calculate_uptime_and_coverage(monitor: Monitor, window_hours: int) -> dict:
-    """Excludes unobserved intervals from uptime calculation and reports coverage separately."""
+    """
+    Excludes unobserved intervals from uptime calculation and reports coverage separately.
+    When monitor.baseline_started_at is set (after a URL change), only checks recorded on
+    or after the new baseline count toward current uptime so historical records are never
+    misrepresented as belonging to the new target URL.
+    """
     now = timezone.now()
     since = now - timedelta(hours=window_hours)
+    if monitor.baseline_started_at and monitor.baseline_started_at > since:
+        since = monitor.baseline_started_at
     qs = MonitorCheck.objects.filter(monitor=monitor, checked_at__gte=since)
     total = qs.count()
-    expected_checks = max(1, int((window_hours * 60) / max(1, monitor.interval_minutes)))
+    effective_minutes = max(1.0, (now - since).total_seconds() / 60.0)
+    expected_checks = max(1, int(effective_minutes / max(1, monitor.interval_minutes)))
     coverage = min(100.0, round((total / expected_checks) * 100.0, 2))
     if total == 0:
         return {"uptime_percent": None, "coverage_percent": 0.0, "total_checks": 0}
@@ -721,6 +764,68 @@ def send_telegram_alert(text: str, chat_id: str | None = None) -> dict:
                 "disable_web_page_preview": True,
             },
             timeout=8.0,
+        )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "message_id": "",
+            "error": sanitize_telegram_error(exc=exc, chat_id=target_chat),
+        }
+
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = {}
+
+    if resp.status_code == 200 and isinstance(payload, dict) and payload.get("ok") is True:
+        result_obj = payload.get("result") or {}
+        message_id = str(result_obj.get("message_id", "")) if isinstance(result_obj, dict) else ""
+        return {"ok": True, "message_id": message_id, "error": ""}
+
+    description = str(payload.get("description", "")) if isinstance(payload, dict) else ""
+    return {
+        "ok": False,
+        "message_id": "",
+        "error": sanitize_telegram_error(
+            status_code=resp.status_code,
+            description=description,
+            chat_id=target_chat,
+        ),
+    }
+
+
+def send_telegram_document(
+    document_bytes: bytes,
+    filename: str,
+    caption: str = "",
+    chat_id: str | None = None,
+) -> dict:
+    """
+    Sends a PDF document via Telegram Bot API sendDocument without ever exposing secrets.
+    Returns {"ok": bool, "message_id": str, "error": str}.
+    """
+    token = (getattr(settings, "TELEGRAM_BOT_TOKEN", "") or "").strip()
+    target_chat = (chat_id if chat_id is not None else (getattr(settings, "TELEGRAM_DEFAULT_CHAT_ID", "") or "")).strip()
+
+    if not token:
+        return {"ok": False, "message_id": "", "error": "Server secret TELEGRAM_BOT_TOKEN is not configured."}
+    if not target_chat:
+        return {"ok": False, "message_id": "", "error": "Telegram recipient chat ID is not configured for this workspace."}
+    if not document_bytes:
+        return {"ok": False, "message_id": "", "error": "Report PDF content is empty."}
+
+    safe_name = "".join(c if c.isalnum() or c in "._-" else "-" for c in (filename or "pulsewatch-report.pdf"))[:80]
+    if not safe_name.lower().endswith(".pdf"):
+        safe_name = f"{safe_name}.pdf"
+    safe_caption = redact_secrets(caption, extra_secrets=[target_chat])[:900]
+    url = f"https://api.telegram.org/bot{token}/sendDocument"
+
+    try:
+        resp = httpx.post(
+            url,
+            data={"chat_id": target_chat, "caption": safe_caption},
+            files={"document": (safe_name, document_bytes, "application/pdf")},
+            timeout=15.0,
         )
     except Exception as exc:
         return {
@@ -1799,10 +1904,14 @@ def compute_public_daily_bars(monitor: Monitor, days: int = 90, tz_name: str = "
     window_start_local = today_start_local - timedelta(days=max(1, days) - 1)
     window_start_utc = window_start_local.astimezone(dt_timezone.utc)
 
+    effective_start = window_start_utc
+    if monitor.baseline_started_at and monitor.baseline_started_at > effective_start:
+        effective_start = monitor.baseline_started_at
+
     rows = (
         MonitorCheck.objects.filter(
             monitor=monitor,
-            checked_at__gte=window_start_utc,
+            checked_at__gte=effective_start,
         )
         .values_list("checked_at", "status")
     )
@@ -1853,9 +1962,12 @@ def compute_public_window_stats(monitor: Monitor, window_days: int) -> dict:
     """Computes honest availability, response time, and coverage for a public component."""
     now = timezone.now()
     since = now - timedelta(days=window_days)
+    if monitor.baseline_started_at and monitor.baseline_started_at > since:
+        since = monitor.baseline_started_at
     qs = MonitorCheck.objects.filter(monitor=monitor, checked_at__gte=since)
     total = qs.count()
-    expected = max(1, int((window_days * 24 * 60) / max(1, monitor.interval_minutes)))
+    effective_minutes = max(1.0, (now - since).total_seconds() / 60.0)
+    expected = max(1, int(effective_minutes / max(1, monitor.interval_minutes)))
     coverage = min(100.0, round((total / expected) * 100.0, 2))
     if total == 0:
         return {

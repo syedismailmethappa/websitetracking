@@ -55,7 +55,11 @@ export function formatDuration(minutes: number | null): string {
 
 export function exportToCSV(filename: string, headers: string[], rows: Array<Array<string | number | null>>): void {
   const escapeCell = (val: string | number | null) => {
-    const str = val === null || val === undefined ? '' : String(val);
+    let str = val === null || val === undefined ? '' : String(val);
+    const trimmed = str.replace(/^ +/, '');
+    if (str && (/^[=+\-@\t\r]/.test(str) || /^[=+\-@\t\r]/.test(trimmed))) {
+      str = `'${str}`;
+    }
     if (/[",\n\r]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

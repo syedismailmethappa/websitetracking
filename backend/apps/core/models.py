@@ -135,6 +135,7 @@ class Monitor(models.Model):
     last_response_ms = models.PositiveIntegerField(null=True, blank=True)
     last_error_class = models.CharField(max_length=160, blank=True, default="")
     last_json_preview = models.TextField(blank=True, default="")
+    baseline_started_at = models.DateTimeField(null=True, blank=True, db_index=True)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -172,6 +173,7 @@ class MonitorCheck(models.Model):
     dns_ms = models.PositiveIntegerField(null=True, blank=True)
     tls_ms = models.PositiveIntegerField(null=True, blank=True)
     error_classification = models.CharField(max_length=160, blank=True, default="")
+    target_url_snapshot = models.CharField(max_length=500, blank=True, default="")
     checked_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
@@ -498,10 +500,17 @@ class ReportRun(models.Model):
     class ReportType(models.TextChoices):
         DAILY = "daily", "Daily"
         WEEKLY = "weekly", "Weekly"
+        MONTHLY = "monthly", "Monthly"
+        MONITOR = "monitor", "Individual Monitor"
+        INCIDENTS = "incidents", "Incident History"
+        SSL_DOMAIN = "ssl_domain", "SSL & Domain Expiry"
+        CUSTOM = "custom", "Custom Date Range"
 
     class TriggerSource(models.TextChoices):
         SCHEDULED = "scheduled", "Scheduled"
         TEST = "test", "Test"
+        EXPORT = "export", "Manual Export"
+        MANUAL_TELEGRAM = "manual_telegram", "Manual Telegram PDF"
 
     class RunStatus(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -511,9 +520,18 @@ class ReportRun(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="report_runs")
-    report_type = models.CharField(max_length=16, choices=ReportType.choices)
-    trigger_source = models.CharField(max_length=16, choices=TriggerSource.choices, default=TriggerSource.SCHEDULED)
-    period_key = models.CharField(max_length=64, db_index=True)
+    monitor = models.ForeignKey(
+        Monitor,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="report_runs",
+    )
+    report_type = models.CharField(max_length=24, choices=ReportType.choices)
+    trigger_source = models.CharField(max_length=24, choices=TriggerSource.choices, default=TriggerSource.SCHEDULED)
+    export_format = models.CharField(max_length=16, blank=True, default="")
+    requested_by = models.CharField(max_length=150, blank=True, default="")
+    period_key = models.CharField(max_length=80, db_index=True)
     idempotency_key = models.CharField(max_length=200, unique=True)
     window_start = models.DateTimeField()
     window_end = models.DateTimeField()

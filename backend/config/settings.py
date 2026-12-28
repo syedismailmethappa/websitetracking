@@ -159,6 +159,8 @@ REST_FRAMEWORK = {
         "run_check": "20/minute",
         "notification_test": "10/minute",
         "public_status": "60/minute",
+        "report_export": "20/minute",
+        "report_telegram_send": "6/minute",
     },
 }
 

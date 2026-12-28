@@ -1,11 +1,12 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.db import connection, transaction
 from django.db.models import Avg, Q
+from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework import permissions, status, viewsets
@@ -80,14 +81,34 @@ from .services import (
     inspect_ssl_certificate,
     resolve_telegram_recipient,
     run_due_reports_for_all_workspaces,
+    sanitize_url_snapshot,
+    send_telegram_document,
     send_test_notification,
     troubleshoot_with_gemini,
     update_monitor_state_and_incidents,
+)
+from .reports import (
+    VALID_CSV_DATASETS,
+    VALID_REPORT_TYPES,
+    build_comprehensive_report_data,
+    build_real_analytics_overview,
+    render_report_csv,
+    render_report_pdf,
+    resolve_report_window,
+    sanitize_report_filename,
 )
 
 
 class PublicStatusThrottle(ScopedRateThrottle):
     scope = "public_status"
+
+
+class ReportExportThrottle(ScopedRateThrottle):
+    scope = "report_export"
+
+
+class ReportTelegramThrottle(ScopedRateThrottle):
+    scope = "report_telegram_send"
 
 
 def _cookie_kwargs() -> dict:
@@ -317,7 +338,218 @@ class MonitorViewSet(viewsets.ModelViewSet):
             action="monitor.created",
             target=monitor.name,
             ip_address=self.request.META.get("REMOTE_ADDR"),
+            metadata={
+                "monitor_id": str(monitor.id),
+                "url": sanitize_url_snapshot(monitor.url),
+                "monitor_type": monitor.monitor_type,
+            },
         )
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        membership = WorkspaceMember.objects.filter(
+            workspace=instance.workspace, user=self.request.user
+        ).first()
+        if not membership or membership.role == WorkspaceMember.Role.VIEWER:
+            raise PermissionDenied("Viewer role cannot edit monitors.")
+
+        tracked_fields = (
+            "name",
+            "url",
+            "http_method",
+            "expected_status_codes",
+            "timeout_seconds",
+            "interval_minutes",
+            "retry_threshold",
+            "recovery_threshold",
+            "response_threshold_ms",
+            "tags",
+            "is_active",
+            "notify_on_down",
+            "notify_on_recovery",
+            "notify_on_slow",
+            "json_assertions",
+            "custom_headers",
+        )
+        old_snapshot = {field: getattr(instance, field) for field in tracked_fields}
+        old_url = (instance.url or "").strip()
+        old_is_active = bool(instance.is_active)
+
+        with transaction.atomic():
+            monitor = serializer.save()
+            now = timezone.now()
+
+            changed_fields = []
+            for field in tracked_fields:
+                if old_snapshot[field] != getattr(monitor, field):
+                    changed_fields.append(field)
+            if getattr(serializer, "_credential_rotated", False):
+                changed_fields.append("credential_rotated")
+
+            new_url = (monitor.url or "").strip()
+            url_changed = old_url != new_url
+            update_fields = []
+
+            if url_changed:
+                # Preserve all historical MonitorCheck and Incident rows untouched.
+                # Establish a new monitoring baseline so prior URL metrics never misrepresent the new target.
+                monitor.baseline_started_at = now
+                monitor.consecutive_failures = 0
+                monitor.consecutive_successes = 0
+                monitor.last_checked_at = None
+                monitor.last_status_code = None
+                monitor.last_response_ms = None
+                monitor.last_error_class = ""
+                monitor.last_json_preview = ""
+                update_fields.extend([
+                    "baseline_started_at",
+                    "consecutive_failures",
+                    "consecutive_successes",
+                    "last_checked_at",
+                    "last_status_code",
+                    "last_response_ms",
+                    "last_error_class",
+                    "last_json_preview",
+                ])
+                if monitor.is_active and monitor.status != Monitor.Status.PAUSED:
+                    monitor.status = Monitor.Status.PENDING
+                    monitor.next_check_at = now
+                    update_fields.extend(["status", "next_check_at"])
+            else:
+                if "is_active" in changed_fields:
+                    if not monitor.is_active:
+                        monitor.status = Monitor.Status.PAUSED
+                        update_fields.append("status")
+                    elif not old_is_active and monitor.status == Monitor.Status.PAUSED:
+                        monitor.status = Monitor.Status.PENDING
+                        monitor.consecutive_failures = 0
+                        monitor.consecutive_successes = 0
+                        monitor.next_check_at = now
+                        update_fields.extend(["status", "consecutive_failures", "consecutive_successes", "next_check_at"])
+                elif "interval_minutes" in changed_fields and monitor.is_active and monitor.status != Monitor.Status.PAUSED:
+                    max_next = now + timedelta(minutes=monitor.interval_minutes)
+                    if monitor.next_check_at is None or monitor.next_check_at > max_next:
+                        monitor.next_check_at = max_next
+                        update_fields.append("next_check_at")
+
+            if update_fields:
+                update_fields.append("updated_at")
+                monitor.save(update_fields=list(dict.fromkeys(update_fields)))
+
+            cred_mismatch = False
+            if hasattr(monitor, "credential") and monitor.credential is not None:
+                parsed = urlparse(monitor.url)
+                current_origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+                cred_mismatch = (monitor.credential.allowed_origin or "").strip().lower() != current_origin
+
+            if url_changed:
+                AuditLog.objects.create(
+                    workspace=monitor.workspace,
+                    actor_email=self.request.user.email,
+                    action="monitor.url_changed",
+                    target=monitor.name,
+                    ip_address=self.request.META.get("REMOTE_ADDR"),
+                    metadata={
+                        "monitor_id": str(monitor.id),
+                        "previous_url": sanitize_url_snapshot(old_url),
+                        "new_url": sanitize_url_snapshot(new_url),
+                        "changed_fields": changed_fields,
+                        "baseline_started_at": now.isoformat(),
+                        "credential_origin_mismatch": cred_mismatch,
+                    },
+                )
+            elif changed_fields:
+                AuditLog.objects.create(
+                    workspace=monitor.workspace,
+                    actor_email=self.request.user.email,
+                    action="monitor.updated",
+                    target=monitor.name,
+                    ip_address=self.request.META.get("REMOTE_ADDR"),
+                    metadata={
+                        "monitor_id": str(monitor.id),
+                        "changed_fields": changed_fields,
+                    },
+                )
+
+    def perform_destroy(self, instance):
+        membership = WorkspaceMember.objects.filter(
+            workspace=instance.workspace, user=self.request.user
+        ).first()
+        if not membership or membership.role == WorkspaceMember.Role.VIEWER:
+            raise PermissionDenied("Viewer role cannot delete monitors.")
+        AuditLog.objects.create(
+            workspace=instance.workspace,
+            actor_email=self.request.user.email,
+            action="monitor.deleted",
+            target=instance.name,
+            ip_address=self.request.META.get("REMOTE_ADDR"),
+            metadata={
+                "monitor_id": str(instance.id),
+                "url": sanitize_url_snapshot(instance.url),
+                "monitor_type": instance.monitor_type,
+            },
+        )
+        instance.delete()
+
+    @action(detail=True, methods=["post"], url_path="pause")
+    def pause(self, request, pk=None):
+        """Pauses scheduled checks for this monitor without deleting historical data."""
+        monitor = self.get_object()
+        membership = WorkspaceMember.objects.filter(
+            workspace=monitor.workspace, user=request.user
+        ).first()
+        if not membership or membership.role == WorkspaceMember.Role.VIEWER:
+            raise PermissionDenied("Viewer role cannot pause monitors.")
+
+        if monitor.is_active or monitor.status != Monitor.Status.PAUSED:
+            monitor.is_active = False
+            monitor.status = Monitor.Status.PAUSED
+            monitor.save(update_fields=["is_active", "status", "updated_at"])
+            AuditLog.objects.create(
+                workspace=monitor.workspace,
+                actor_email=request.user.email,
+                action="monitor.paused",
+                target=monitor.name,
+                ip_address=request.META.get("REMOTE_ADDR"),
+                metadata={"monitor_id": str(monitor.id)},
+            )
+        return Response(MonitorSerializer(monitor, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"], url_path="resume")
+    def resume(self, request, pk=None):
+        """Resumes scheduled checks for this monitor and schedules an immediate baseline check."""
+        monitor = self.get_object()
+        membership = WorkspaceMember.objects.filter(
+            workspace=monitor.workspace, user=request.user
+        ).first()
+        if not membership or membership.role == WorkspaceMember.Role.VIEWER:
+            raise PermissionDenied("Viewer role cannot resume monitors.")
+
+        now = timezone.now()
+        monitor.is_active = True
+        monitor.status = Monitor.Status.PENDING
+        monitor.consecutive_failures = 0
+        monitor.consecutive_successes = 0
+        monitor.next_check_at = now
+        monitor.save(
+            update_fields=[
+                "is_active",
+                "status",
+                "consecutive_failures",
+                "consecutive_successes",
+                "next_check_at",
+                "updated_at",
+            ]
+        )
+        AuditLog.objects.create(
+            workspace=monitor.workspace,
+            actor_email=request.user.email,
+            action="monitor.resumed",
+            target=monitor.name,
+            ip_address=request.META.get("REMOTE_ADDR"),
+            metadata={"monitor_id": str(monitor.id)},
+        )
+        return Response(MonitorSerializer(monitor, context={"request": request}).data)
 
     @action(
         detail=True,
@@ -344,6 +576,7 @@ class MonitorViewSet(viewsets.ModelViewSet):
             action="monitor.check_executed",
             target=f"{monitor.name} ({check.status}, HTTP {check.http_status or 'N/A'})",
             ip_address=request.META.get("REMOTE_ADDR"),
+            metadata={"monitor_id": str(monitor.id)},
         )
 
         return Response(
@@ -356,10 +589,46 @@ class MonitorViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="checks")
     def checks(self, request, pk=None):
-        """Returns the latest persisted check history rows for this monitor."""
+        """Returns persisted check history rows for this monitor, including pre-baseline records."""
         monitor = self.get_object()
-        recent = monitor.checks.order_by("-checked_at")[:20]
+        try:
+            limit = int(request.query_params.get("limit", 50))
+        except (TypeError, ValueError):
+            limit = 50
+        limit = max(1, min(limit, 100))
+        recent = monitor.checks.select_related("monitor").order_by("-checked_at")[:limit]
         return Response(MonitorCheckSerializer(recent, many=True).data)
+
+    @action(detail=True, methods=["get"], url_path="config-history")
+    def config_history(self, request, pk=None):
+        """Returns sanitized configuration change events for this monitor (never exposes secrets)."""
+        monitor = self.get_object()
+        logs = (
+            AuditLog.objects.filter(
+                workspace=monitor.workspace,
+                action__in=[
+                    "monitor.created",
+                    "monitor.updated",
+                    "monitor.url_changed",
+                    "monitor.paused",
+                    "monitor.resumed",
+                ],
+                metadata__monitor_id=str(monitor.id),
+            )
+            .order_by("-created_at")[:30]
+        )
+        return Response(
+            [
+                {
+                    "id": str(log.id),
+                    "action": log.action,
+                    "actor_email": log.actor_email,
+                    "metadata": log.metadata,
+                    "created_at": log.created_at.isoformat(),
+                }
+                for log in logs
+            ]
+        )
 
 
 class IncidentViewSet(viewsets.ModelViewSet):
@@ -899,29 +1168,7 @@ def analytics_overview_view(request):
     ws = _get_active_workspace(request)
     if not ws:
         return Response({"detail": "No active workspace."}, status=400)
-    monitors = Monitor.objects.filter(workspace=ws)
-    avg_resp = MonitorCheck.objects.filter(workspace=ws).aggregate(avg=Avg("response_time_ms"))["avg"]
-    return Response(
-        {
-            "total_monitors": monitors.count(),
-            "online": monitors.filter(status=Monitor.Status.ONLINE).count(),
-            "offline": monitors.filter(status=Monitor.Status.OFFLINE).count(),
-            "degraded": monitors.filter(status=Monitor.Status.DEGRADED).count(),
-            "average_response_ms": round(avg_resp, 1) if avg_resp is not None else None,
-            "active_incidents": Incident.objects.filter(workspace=ws).exclude(status=Incident.Status.RESOLVED).count(),
-            "expiring_ssl": SSLCertificate.objects.filter(workspace=ws, days_remaining__lte=14).count(),
-            "monitors": [
-                {
-                    "id": str(m.id),
-                    "name": m.name,
-                    "uptime_24h": calculate_uptime_and_coverage(m, 24),
-                    "uptime_7d": calculate_uptime_and_coverage(m, 24 * 7),
-                    "uptime_30d": calculate_uptime_and_coverage(m, 24 * 30),
-                }
-                for m in monitors
-            ],
-        }
-    )
+    return Response(build_real_analytics_overview(ws), status=status.HTTP_200_OK)
 
 
 @api_view(["POST"])
@@ -1018,6 +1265,20 @@ def automation_execute_job(request):
         return Response({"detail": "Already completed (idempotent)."})
 
     try:
+        job.monitor.refresh_from_db()
+        if not job.monitor.is_active or job.monitor.status == Monitor.Status.PAUSED:
+            now = timezone.now()
+            job.status = MonitoringJob.JobStatus.COMPLETED
+            job.last_error = "Skipped: monitor paused"
+            job.completed_at = now
+            job.save(update_fields=["status", "last_error", "completed_at"])
+            return Response(
+                {
+                    "job_id": str(job.id),
+                    "status": "skipped_paused",
+                    "notifications_emitted": 0,
+                }
+            )
         before_count = Notification.objects.filter(workspace=job.monitor.workspace).count()
         check = execute_monitor_check(job.monitor)
 
@@ -1178,3 +1439,321 @@ def audit_logs_view(request):
         return Response([])
     logs = AuditLog.objects.filter(workspace=ws).order_by("-created_at")[:100]
     return Response(AuditLogSerializer(logs, many=True).data)
+
+
+def _parse_report_params(ws: Workspace, params) -> tuple[str, tuple[datetime, datetime], Monitor | None, bool, str]:
+    report_type = str(params.get("report_type") or ReportRun.ReportType.MONTHLY).strip().lower()
+    if report_type not in VALID_REPORT_TYPES:
+        raise ValidationError({"report_type": f"Must be one of: {', '.join(sorted(VALID_REPORT_TYPES))}."})
+
+    settings_obj = get_or_create_report_settings(ws)
+    tz_name = settings_obj.timezone or "Asia/Kolkata"
+
+    try:
+        window_start, window_end = resolve_report_window(
+            report_type=report_type,
+            start_date_str=params.get("start_date"),
+            end_date_str=params.get("end_date"),
+            tz_name=tz_name,
+        )
+    except ValueError as exc:
+        raise ValidationError({"date_range": str(exc)}) from exc
+
+    monitor_obj = None
+    monitor_id = str(params.get("monitor_id") or "").strip()
+    if monitor_id:
+        try:
+            uuid.UUID(monitor_id)
+        except ValueError as exc:
+            raise ValidationError({"monitor_id": "Invalid monitor ID."}) from exc
+        monitor_obj = Monitor.objects.filter(id=monitor_id, workspace=ws).first()
+        if not monitor_obj:
+            raise ValidationError({"monitor_id": "Monitor not found in the active workspace."})
+    elif report_type == ReportRun.ReportType.MONITOR:
+        raise ValidationError({"monitor_id": "Please select a monitor for an individual service report."})
+
+    raw_ai = str(params.get("include_ai") or "").strip().lower()
+    include_ai = raw_ai in ("1", "true", "yes")
+    return report_type, (window_start, window_end), monitor_obj, include_ai, tz_name
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+@throttle_classes([UserRateThrottle, ReportExportThrottle])
+def report_preview_view(request):
+    """Returns real workspace-scoped report data for interactive preview."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    report_type, (window_start, window_end), monitor_obj, include_ai, tz_name = _parse_report_params(
+        ws, request.query_params
+    )
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    can_manage = bool(membership and membership.role in IsWorkspaceAdminOrOwner.ALLOWED_ROLES)
+    tg_chat, _src, _reason = resolve_telegram_recipient(ws)
+
+    data = build_comprehensive_report_data(
+        workspace=ws,
+        report_type=report_type,
+        window_start=window_start,
+        window_end=window_end,
+        monitor=monitor_obj,
+        include_ai=include_ai,
+        tz_name=tz_name,
+    )
+    return Response(
+        {
+            **data,
+            "canManage": can_manage,
+            "geminiConfigured": bool((getattr(settings, "GEMINI_API_KEY", "") or "").strip()),
+            "telegramConfigured": bool(tg_chat),
+        },
+        status=status.HTTP_200_OK,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+@throttle_classes([UserRateThrottle, ReportExportThrottle])
+def report_export_pdf_view(request):
+    """Streams a real branded A4 PDF report generated with ReportLab."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    report_type, (window_start, window_end), monitor_obj, include_ai, tz_name = _parse_report_params(
+        ws, request.query_params
+    )
+    inline = str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+
+    data = build_comprehensive_report_data(
+        workspace=ws,
+        report_type=report_type,
+        window_start=window_start,
+        window_end=window_end,
+        monitor=monitor_obj,
+        include_ai=include_ai,
+        tz_name=tz_name,
+    )
+    try:
+        pdf_bytes = render_report_pdf(data)
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    now = timezone.now()
+    filename = sanitize_report_filename(
+        f"pulsewatch-{report_type}-{ws.slug}-{now.strftime('%Y%m%d')}", "pdf"
+    )
+    if not inline:
+        ReportRun.objects.create(
+            workspace=ws,
+            monitor=monitor_obj,
+            report_type=report_type,
+            trigger_source=ReportRun.TriggerSource.EXPORT,
+            export_format="pdf",
+            requested_by=request.user.email,
+            period_key=f"export:pdf:{report_type}:{now.strftime('%Y-%m-%d')}",
+            idempotency_key=f"{ws.id}:export:pdf:{uuid.uuid4().hex[:12]}",
+            window_start=window_start,
+            window_end=window_end,
+            status=ReportRun.RunStatus.SENT,
+            stats_json=data["summary"],
+            attempts=1,
+            delivered_at=now,
+        )
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=request.user.email,
+            action="reports.exported_pdf",
+            target=f"{report_type}:{filename}",
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+
+    disposition = "inline" if inline else "attachment"
+    resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+    resp["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "no-store"
+    return resp
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+@throttle_classes([UserRateThrottle, ReportExportThrottle])
+def report_export_csv_view(request):
+    """Streams a formula-injection-safe CSV export for monitor summaries, checks, incidents, or SSL/domain."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    report_type, (window_start, window_end), monitor_obj, _include_ai, tz_name = _parse_report_params(
+        ws, request.query_params
+    )
+    dataset = str(request.query_params.get("dataset") or "").strip().lower()
+    if not dataset:
+        if report_type == ReportRun.ReportType.INCIDENTS:
+            dataset = "incidents"
+        elif report_type == ReportRun.ReportType.SSL_DOMAIN:
+            dataset = "ssl_domain"
+        else:
+            dataset = "summary"
+    if dataset not in VALID_CSV_DATASETS:
+        return Response(
+            {"detail": f"dataset must be one of: {', '.join(sorted(VALID_CSV_DATASETS))}."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    csv_text, row_count, truncated = render_report_csv(
+        workspace=ws,
+        window_start=window_start,
+        window_end=window_end,
+        dataset=dataset,
+        monitor=monitor_obj,
+        tz_name=tz_name,
+    )
+    now = timezone.now()
+    filename = sanitize_report_filename(
+        f"pulsewatch-{report_type}-{dataset}-{ws.slug}-{now.strftime('%Y%m%d')}", "csv"
+    )
+    ReportRun.objects.create(
+        workspace=ws,
+        monitor=monitor_obj,
+        report_type=report_type,
+        trigger_source=ReportRun.TriggerSource.EXPORT,
+        export_format="csv",
+        requested_by=request.user.email,
+        period_key=f"export:csv:{dataset}:{now.strftime('%Y-%m-%d')}",
+        idempotency_key=f"{ws.id}:export:csv:{uuid.uuid4().hex[:12]}",
+        window_start=window_start,
+        window_end=window_end,
+        status=ReportRun.RunStatus.SENT,
+        stats_json={"dataset": dataset, "rowCount": row_count, "truncated": truncated},
+        attempts=1,
+        delivered_at=now,
+    )
+    AuditLog.objects.create(
+        workspace=ws,
+        actor_email=request.user.email,
+        action="reports.exported_csv",
+        target=f"{dataset}:{row_count}",
+        ip_address=request.META.get("REMOTE_ADDR"),
+    )
+
+    resp = HttpResponse(csv_text.encode("utf-8"), content_type="text/csv; charset=utf-8")
+    resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "no-store"
+    if truncated:
+        resp["X-PulseWatch-Truncated"] = "true"
+    return resp
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember, IsWorkspaceAdminOrOwner])
+@throttle_classes([UserRateThrottle, ReportTelegramThrottle])
+def report_send_telegram_pdf_view(request):
+    """Owner/Admin action: generates a branded PDF and delivers it via workspace-scoped Telegram bot."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+
+    membership = WorkspaceMember.objects.filter(workspace=ws, user=request.user).first()
+    if not membership or membership.role not in IsWorkspaceAdminOrOwner.ALLOWED_ROLES:
+        raise PermissionDenied("Only workspace Owners and Admins can send PDF reports to Telegram.")
+
+    report_type, (window_start, window_end), monitor_obj, include_ai, tz_name = _parse_report_params(
+        ws, request.data
+    )
+    data = build_comprehensive_report_data(
+        workspace=ws,
+        report_type=report_type,
+        window_start=window_start,
+        window_end=window_end,
+        monitor=monitor_obj,
+        include_ai=include_ai,
+        tz_name=tz_name,
+    )
+    now = timezone.now()
+    filename = sanitize_report_filename(
+        f"pulsewatch-{report_type}-{ws.slug}-{now.strftime('%Y%m%d')}", "pdf"
+    )
+    run = ReportRun.objects.create(
+        workspace=ws,
+        monitor=monitor_obj,
+        report_type=report_type,
+        trigger_source=ReportRun.TriggerSource.MANUAL_TELEGRAM,
+        export_format="pdf",
+        requested_by=request.user.email,
+        period_key=f"tg-pdf:{report_type}:{now.strftime('%Y-%m-%d-%H%M%S')}",
+        idempotency_key=f"{ws.id}:tg-pdf:{uuid.uuid4().hex[:12]}",
+        window_start=window_start,
+        window_end=window_end,
+        status=ReportRun.RunStatus.PENDING,
+        stats_json=data["summary"],
+        attempts=1,
+    )
+
+    tg_chat, _src, reason = resolve_telegram_recipient(ws)
+    if not tg_chat:
+        run.status = ReportRun.RunStatus.SKIPPED
+        run.delivery_error = redact_secrets(reason)[:300]
+        run.save(update_fields=["status", "delivery_error"])
+        return Response(
+            {**ReportRunSerializer(run).data, "detail": run.delivery_error},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+        )
+
+    try:
+        pdf_bytes = render_report_pdf(data)
+    except ValueError as exc:
+        run.status = ReportRun.RunStatus.FAILED
+        run.delivery_error = redact_secrets(str(exc))[:300]
+        run.save(update_fields=["status", "delivery_error"])
+        return Response({"detail": run.delivery_error}, status=status.HTTP_400_BAD_REQUEST)
+
+    s = data["summary"]
+    up_label = f"{s['uptimePercent']:.2f}%" if s.get("uptimePercent") is not None else "Unobserved"
+    caption = (
+        f"[PulseWatch AI · {data['workspaceName']}]\n"
+        f"{data['title']}\n"
+        f"Uptime: {up_label} · Coverage: {s['coveragePercent']:.1f}% · Checks: {s['totalChecks']}"
+    )
+    tg_result = send_telegram_document(pdf_bytes, filename=filename, caption=caption, chat_id=tg_chat)
+
+    if tg_result.get("ok"):
+        run.status = ReportRun.RunStatus.SENT
+        run.delivered_at = timezone.now()
+        run.delivery_error = ""
+        run.save(update_fields=["status", "delivered_at", "delivery_error"])
+        AuditLog.objects.create(
+            workspace=ws,
+            actor_email=request.user.email,
+            action="reports.telegram_pdf_sent",
+            target=f"{report_type}:{filename}",
+            ip_address=request.META.get("REMOTE_ADDR"),
+        )
+        return Response(ReportRunSerializer(run).data, status=status.HTTP_200_OK)
+
+    run.status = ReportRun.RunStatus.FAILED
+    run.delivery_error = redact_secrets(tg_result.get("error") or "Telegram PDF delivery failed.")[:300]
+    run.save(update_fields=["status", "delivery_error"])
+    return Response(
+        {**ReportRunSerializer(run).data, "detail": run.delivery_error},
+        status=status.HTTP_502_BAD_GATEWAY,
+    )
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated, IsWorkspaceMember])
+def report_history_view(request):
+    """Returns recent scheduled, exported, and Telegram PDF report history for the active workspace."""
+    ws = _get_active_workspace(request)
+    if not ws:
+        return Response({"detail": "No accessible workspace."}, status=status.HTTP_400_BAD_REQUEST)
+    runs = (
+        ReportRun.objects.filter(workspace=ws)
+        .select_related("monitor")
+        .order_by("-created_at")[:40]
+    )
+    return Response(ReportRunSerializer(runs, many=True).data, status=status.HTTP_200_OK)

@@ -56,6 +56,8 @@ class WorkspaceSerializer(serializers.ModelSerializer):
 
 class MonitorSerializer(serializers.ModelSerializer):
     hasCredential = serializers.SerializerMethodField()
+    credential_origin_mismatch = serializers.SerializerMethodField()
+    historical_checks_count = serializers.SerializerMethodField()
     uptime_24h = serializers.SerializerMethodField()
     uptime_7d = serializers.SerializerMethodField()
     uptime_30d = serializers.SerializerMethodField()
@@ -91,8 +93,11 @@ class MonitorSerializer(serializers.ModelSerializer):
             "last_response_ms",
             "last_error_class",
             "last_json_preview",
+            "baseline_started_at",
+            "historical_checks_count",
             "is_active",
             "hasCredential",
+            "credential_origin_mismatch",
             "uptime_24h",
             "uptime_7d",
             "uptime_30d",
@@ -100,6 +105,8 @@ class MonitorSerializer(serializers.ModelSerializer):
             "avg_response_ms",
             "credentialHeader",
             "credentialValue",
+            "created_at",
+            "updated_at",
         ]
         read_only_fields = [
             "id",
@@ -110,15 +117,32 @@ class MonitorSerializer(serializers.ModelSerializer):
             "last_response_ms",
             "last_error_class",
             "last_json_preview",
+            "baseline_started_at",
+            "historical_checks_count",
+            "credential_origin_mismatch",
             "uptime_24h",
             "uptime_7d",
             "uptime_30d",
             "coverage_percent",
             "avg_response_ms",
+            "created_at",
+            "updated_at",
         ]
 
     def get_hasCredential(self, obj):
         return hasattr(obj, "credential") and obj.credential is not None
+
+    def get_credential_origin_mismatch(self, obj):
+        if not hasattr(obj, "credential") or obj.credential is None:
+            return False
+        parsed = urlparse(obj.url or "")
+        current_origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+        return (obj.credential.allowed_origin or "").strip().lower() != current_origin
+
+    def get_historical_checks_count(self, obj):
+        if not obj.baseline_started_at:
+            return 0
+        return obj.checks.filter(checked_at__lt=obj.baseline_started_at).count()
 
     def _stats_cache(self, obj):
         if not hasattr(self, "_monitor_stats"):
@@ -131,7 +155,10 @@ class MonitorSerializer(serializers.ModelSerializer):
             s24 = calculate_uptime_and_coverage(obj, 24)
             s7 = calculate_uptime_and_coverage(obj, 24 * 7)
             s30 = calculate_uptime_and_coverage(obj, 24 * 30)
-            avg_val = obj.checks.aggregate(avg=Avg("response_time_ms"))["avg"]
+            avg_qs = obj.checks.all()
+            if obj.baseline_started_at:
+                avg_qs = avg_qs.filter(checked_at__gte=obj.baseline_started_at)
+            avg_val = avg_qs.aggregate(avg=Avg("response_time_ms"))["avg"]
             self._monitor_stats[key] = {
                 "uptime_24h": s24["uptime_percent"],
                 "uptime_7d": s7["uptime_percent"],
@@ -155,6 +182,30 @@ class MonitorSerializer(serializers.ModelSerializer):
 
     def get_avg_response_ms(self, obj):
         return self._stats_cache(obj)["avg_response_ms"]
+
+    def validate_name(self, value):
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Monitor name is required.")
+        if len(cleaned) > 140:
+            raise serializers.ValidationError("Monitor name must be 140 characters or fewer.")
+        return cleaned
+
+    def validate_interval_minutes(self, value):
+        valid = {choice[0] for choice in Monitor.INTERVAL_CHOICES}
+        if value not in valid:
+            raise serializers.ValidationError("Interval must be one of 5, 10, 15, 30, or 60 minutes.")
+        return value
+
+    def validate_response_threshold_ms(self, value):
+        if value < 100 or value > 30000:
+            raise serializers.ValidationError("Slow response threshold must be between 100 and 30000 ms.")
+        return value
+
+    def validate_recovery_threshold(self, value):
+        if value < 1 or value > 5:
+            raise serializers.ValidationError("Recovery threshold must be between 1 and 5.")
+        return value
 
     def validate_url(self, value):
         try:
@@ -235,11 +286,51 @@ class MonitorSerializer(serializers.ModelSerializer):
             )
         return monitor
 
+    def update(self, instance, validated_data):
+        # Never allow changing monitor_type (website vs api) on an existing monitor.
+        validated_data.pop("monitor_type", None)
+        cred_header = validated_data.pop("credentialHeader", "").strip()
+        cred_value = validated_data.pop("credentialValue", "").strip()
+        monitor = super().update(instance, validated_data)
+        if cred_value:
+            parsed = urlparse(monitor.url)
+            origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+            MonitorCredential.objects.update_or_create(
+                monitor=monitor,
+                defaults={
+                    "header_name": cred_header or "Authorization",
+                    "encrypted_value": encrypt_secret(cred_value),
+                    "allowed_origin": origin,
+                },
+            )
+            self._credential_rotated = True
+        return monitor
+
 
 class MonitorCheckSerializer(serializers.ModelSerializer):
+    is_pre_baseline = serializers.SerializerMethodField()
+
     class Meta:
         model = MonitorCheck
-        fields = ["id", "monitor", "status", "http_status", "response_time_ms", "dns_ms", "tls_ms", "error_classification", "checked_at"]
+        fields = [
+            "id",
+            "monitor",
+            "status",
+            "http_status",
+            "response_time_ms",
+            "dns_ms",
+            "tls_ms",
+            "error_classification",
+            "target_url_snapshot",
+            "is_pre_baseline",
+            "checked_at",
+        ]
+
+    def get_is_pre_baseline(self, obj):
+        baseline = getattr(obj.monitor, "baseline_started_at", None)
+        if not baseline:
+            return False
+        return obj.checked_at < baseline
 
 
 class IncidentUpdateSerializer(serializers.ModelSerializer):
@@ -577,12 +668,18 @@ class WorkspaceReportSettingsSerializer(serializers.ModelSerializer):
 
 
 class ReportRunSerializer(serializers.ModelSerializer):
+    monitor_name = serializers.CharField(source="monitor.name", read_only=True, default=None)
+
     class Meta:
         model = ReportRun
         fields = [
             "id",
             "report_type",
             "trigger_source",
+            "export_format",
+            "requested_by",
+            "monitor",
+            "monitor_name",
             "period_key",
             "window_start",
             "window_end",

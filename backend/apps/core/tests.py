@@ -9,6 +9,7 @@ from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from apps.core.models import (
+    AuditLog,
     Incident,
     IncidentUpdate,
     Monitor,
@@ -31,6 +32,7 @@ from apps.core.security import (
 from apps.core.services import (
     calculate_uptime_and_coverage,
     emit_notification,
+    execute_monitor_check,
     update_monitor_state_and_incidents,
     validate_json_assertions,
 )
@@ -1663,3 +1665,581 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
         # Public status view must have PublicStatusThrottle attached
         self.assertIn(PublicStatusThrottle, public_status_page_view.cls.throttle_classes)
         self.assertEqual(PublicStatusThrottle.scope, "public_status")
+
+
+class ReportsAndExportsTests(TestCase):
+    FAKE_TOKEN = "444555666:AAFakePdfBotToken987654321"
+    FAKE_CHAT_ID = "-1004445556667"
+
+    def setUp(self):
+        from apps.core.models import DomainExpiryRecord, MonitorCredential, SSLCertificate
+
+        self.client = APIClient()
+        self.owner_a = User.objects.create_user(
+            email="pdf-owner-a@example.com", password="StrongPassword123!", full_name="Owner A"
+        )
+        self.member_a = User.objects.create_user(
+            email="pdf-member-a@example.com", password="StrongPassword123!", full_name="Member A"
+        )
+        self.owner_b = User.objects.create_user(
+            email="pdf-owner-b@example.com", password="StrongPassword123!", full_name="Owner B"
+        )
+
+        self.ws_a = Workspace.objects.create(name="Report Export WS A", slug="rep-exp-a", monitor_limit=10)
+        self.ws_b = Workspace.objects.create(name="Report Export WS B", slug="rep-exp-b", monitor_limit=10)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.owner_a, role=WorkspaceMember.Role.OWNER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.member_a, role=WorkspaceMember.Role.MEMBER)
+        WorkspaceMember.objects.create(workspace=self.ws_b, user=self.owner_b, role=WorkspaceMember.Role.OWNER)
+
+        self.mon_a = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="=CMD|' /C calc'!A0 Payments API",
+            url="https://user:pass@pay.example.com/health?api_key=SECRET_KEY_123",
+            monitor_type=Monitor.Type.API,
+            status=Monitor.Status.ONLINE,
+            interval_minutes=5,
+            custom_headers={"Authorization": "Bearer SUPER_SECRET_HDR"},
+        )
+        MonitorCredential.objects.create(
+            monitor=self.mon_a,
+            header_name="X-Secret",
+            encrypted_value=encrypt_secret("TOP_SECRET_CRED_999"),
+            allowed_origin="https://pay.example.com",
+        )
+        self.mon_unobserved = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Unobserved Service",
+            url="https://new.example.com/health",
+            status=Monitor.Status.PENDING,
+            interval_minutes=5,
+        )
+        self.mon_b = Monitor.objects.create(
+            workspace=self.ws_b,
+            name="Foreign WS B Service",
+            url="https://b.example.com/health",
+            status=Monitor.Status.ONLINE,
+        )
+
+        now = timezone.now()
+        for ms in (100, 200, 300, 400, 1000):
+            MonitorCheck.objects.create(
+                monitor=self.mon_a,
+                workspace=self.ws_a,
+                status=Monitor.Status.ONLINE,
+                http_status=200,
+                response_time_ms=ms,
+                checked_at=now - timedelta(hours=2),
+            )
+        Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_a,
+            title="=SUM(1,2) Gateway timeout",
+            status=Incident.Status.RESOLVED,
+            severity=Incident.Severity.MAJOR,
+            error_details="Timeout Bearer SECRET_INC_TOKEN",
+            started_at=now - timedelta(hours=4),
+            resolved_at=now - timedelta(hours=3, minutes=40),
+            duration_minutes=20,
+            ai_analysis_json={
+                "possibleRootCause": "Transient upstream congestion",
+                "errorClassification": "Timeout",
+                "recommendedSteps": ["Inspect proxy logs"],
+                "incidentSeverity": "major",
+            },
+        )
+        SSLCertificate.objects.create(
+            workspace=self.ws_a, monitor=self.mon_a, hostname="pay.example.com", days_remaining=10
+        )
+        DomainExpiryRecord.objects.create(
+            workspace=self.ws_a, monitor=self.mon_a, domain="example.com", days_remaining=25
+        )
+
+    def test_csv_formula_injection_and_secret_scrubbing(self):
+        from apps.core.reports import sanitize_csv_cell, sanitize_report_filename, sanitize_target_url
+
+        self.assertTrue(sanitize_csv_cell("=1+1").startswith("'"))
+        self.assertTrue(sanitize_csv_cell("+cmd").startswith("'"))
+        self.assertTrue(sanitize_csv_cell("-2+3").startswith("'"))
+        self.assertTrue(sanitize_csv_cell("@SUM(A1)").startswith("'"))
+        self.assertEqual(sanitize_target_url("https://u:p@api.example.com/v1?key=SECRET#frag"), "https://api.example.com/v1")
+        self.assertEqual(sanitize_report_filename("bad/../../name\r\n.evil", "pdf"), "bad-..-..-name-.evil.pdf")
+
+        self.client.force_authenticate(user=self.owner_a)
+        res = self.client.get(
+            "/api/v1/reports/export/csv/?report_type=monthly&dataset=summary",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["X-Content-Type-Options"], "nosniff")
+        body = res.content.decode("utf-8")
+        # Formula neutralized and secrets never leaked
+        self.assertIn("'=CMD|", body)
+        for forbidden in ("SECRET_KEY_123", "SUPER_SECRET_HDR", "TOP_SECRET_CRED_999", "user:pass", "Foreign WS B Service"):
+            self.assertNotIn(forbidden, body)
+
+    def test_real_analytics_and_unobserved_monitors_excluded(self):
+        self.client.force_authenticate(user=self.owner_a)
+        res = self.client.get("/api/v1/analytics/", HTTP_X_WORKSPACE_ID=str(self.ws_a.id))
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["total_checks_30d"], 5)
+        self.assertEqual(data["p95_response_ms"], 880.0)
+        by_name = {m["name"]: m for m in data["monitors"]}
+        self.assertEqual(by_name["=CMD|' /C calc'!A0 Payments API"]["uptime_30d"], 100.0)
+        self.assertIsNone(by_name["Unobserved Service"]["uptime_30d"])
+        self.assertEqual(by_name["Unobserved Service"]["coverage_30d"], 0.0)
+
+    def test_date_range_limits_and_workspace_isolation(self):
+        self.client.force_authenticate(user=self.owner_a)
+        # Over 92-day limit rejected
+        too_wide = self.client.get(
+            "/api/v1/reports/preview/?report_type=custom&start_date=2025-01-01&end_date=2026-01-01",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(too_wide.status_code, 400)
+
+        # Foreign monitor rejected
+        foreign = self.client.get(
+            f"/api/v1/reports/preview/?report_type=monitor&monitor_id={self.mon_b.id}",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(foreign.status_code, 400)
+
+        # Individual report requires monitor_id
+        missing_mon = self.client.get(
+            "/api/v1/reports/preview/?report_type=monitor",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(missing_mon.status_code, 400)
+
+        # Preview with include_ai=true returns clearly separated AI suggestion
+        ok = self.client.get(
+            "/api/v1/reports/preview/?report_type=monthly&include_ai=true",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(ok.status_code, 200)
+        payload = ok.json()
+        self.assertEqual(len(payload["aiRecommendations"]), 1)
+        self.assertIn("verify independently", payload["aiDisclaimer"].lower())
+        self.assertNotIn("SECRET_INC_TOKEN", str(payload))
+
+    def test_pdf_export_and_telegram_pdf_delivery_rbac(self):
+        from unittest.mock import MagicMock
+        from django.test import override_settings
+        from apps.core.models import ReportRun
+
+        # Member can download PDF, but cannot send PDF to Telegram
+        self.client.force_authenticate(user=self.member_a)
+        pdf_res = self.client.get(
+            "/api/v1/reports/export/pdf/?report_type=weekly&include_ai=true",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertEqual(pdf_res["Content-Type"], "application/pdf")
+        self.assertEqual(pdf_res["X-Content-Type-Options"], "nosniff")
+        self.assertTrue(pdf_res.content.startswith(b"%PDF-"))
+
+        denied = self.client.post(
+            "/api/v1/reports/send-telegram/",
+            {"report_type": "weekly"},
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 403)
+
+        # Owner sends PDF to Telegram with mocked httpx.post
+        self.client.force_authenticate(user=self.owner_a)
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"ok": True, "result": {"message_id": 1234}}
+        with override_settings(
+            TELEGRAM_BOT_TOKEN=self.FAKE_TOKEN,
+            TELEGRAM_DEFAULT_CHAT_ID=self.FAKE_CHAT_ID,
+            TELEGRAM_DEFAULT_WORKSPACE_ID=str(self.ws_a.id),
+        ):
+            with patch("apps.core.services.httpx.post", return_value=mock_resp) as mock_post:
+                tg_res = self.client.post(
+                    "/api/v1/reports/send-telegram/",
+                    {"report_type": "weekly", "include_ai": True},
+                    HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                    format="json",
+                )
+        self.assertEqual(tg_res.status_code, 200)
+        self.assertEqual(tg_res.json()["status"], "sent")
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertIn("sendDocument", mock_post.call_args.args[0])
+        self.assertNotIn(self.FAKE_TOKEN, str(tg_res.json()))
+        self.assertGreaterEqual(ReportRun.objects.filter(workspace=self.ws_a).count(), 2)
+
+
+class MonitorManagementTests(TestCase):
+    FAKE_SECRET = "Bearer SUPER_SECRET_API_TOKEN_987654"
+
+    def setUp(self):
+        from apps.core.models import MonitorCredential
+
+        self.client = APIClient()
+        self.owner_a = User.objects.create_user(
+            email="mon-owner-a@example.com", password="StrongPassword123!", full_name="Owner A"
+        )
+        self.member_a = User.objects.create_user(
+            email="mon-member-a@example.com", password="StrongPassword123!", full_name="Member A"
+        )
+        self.viewer_a = User.objects.create_user(
+            email="mon-viewer-a@example.com", password="StrongPassword123!", full_name="Viewer A"
+        )
+        self.owner_b = User.objects.create_user(
+            email="mon-owner-b@example.com", password="StrongPassword123!", full_name="Owner B"
+        )
+
+        self.ws_a = Workspace.objects.create(name="Mon Mgmt WS A", slug="mon-mgmt-a", monitor_limit=2)
+        self.ws_b = Workspace.objects.create(name="Mon Mgmt WS B", slug="mon-mgmt-b", monitor_limit=2)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.owner_a, role=WorkspaceMember.Role.OWNER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.member_a, role=WorkspaceMember.Role.MEMBER)
+        WorkspaceMember.objects.create(workspace=self.ws_a, user=self.viewer_a, role=WorkspaceMember.Role.VIEWER)
+        WorkspaceMember.objects.create(workspace=self.ws_b, user=self.owner_b, role=WorkspaceMember.Role.OWNER)
+
+        self.mon_a = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Legacy Billing API",
+            url="https://old.example.com/health",
+            monitor_type=Monitor.Type.API,
+            http_method=Monitor.Method.GET,
+            expected_status_codes=[200],
+            timeout_seconds=10,
+            interval_minutes=5,
+            retry_threshold=2,
+            response_threshold_ms=1000,
+            tags=["legacy"],
+            status=Monitor.Status.ONLINE,
+            last_status_code=200,
+            last_response_ms=150,
+            last_checked_at=timezone.now() - timedelta(minutes=5),
+        )
+        MonitorCredential.objects.create(
+            monitor=self.mon_a,
+            header_name="Authorization",
+            encrypted_value=encrypt_secret(self.FAKE_SECRET),
+            allowed_origin="https://old.example.com",
+        )
+        self.mon_b = Monitor.objects.create(
+            workspace=self.ws_b,
+            name="Foreign WS B Monitor",
+            url="https://foreign.example.com/health",
+            monitor_type=Monitor.Type.WEBSITE,
+            status=Monitor.Status.ONLINE,
+        )
+
+    def test_patch_monitor_updates_fields_and_audits_without_exposing_credentials(self):
+        self.client.force_authenticate(user=self.owner_a)
+        res = self.client.patch(
+            f"/api/v1/monitors/{self.mon_a.id}/",
+            {
+                "name": "Billing API Core",
+                "http_method": "HEAD",
+                "interval_minutes": 15,
+                "timeout_seconds": 20,
+                "expected_status_codes": [200, 204],
+                "response_threshold_ms": 2500,
+                "retry_threshold": 4,
+                "tags": ["production", "billing"],
+            },
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["name"], "Billing API Core")
+        self.assertEqual(body["http_method"], "HEAD")
+        self.assertEqual(body["interval_minutes"], 15)
+        self.assertEqual(body["timeout_seconds"], 20)
+        self.assertEqual(body["expected_status_codes"], [200, 204])
+        self.assertEqual(body["response_threshold_ms"], 2500)
+        self.assertEqual(body["retry_threshold"], 4)
+        self.assertEqual(body["tags"], ["production", "billing"])
+        self.assertTrue(body["hasCredential"])
+        self.assertFalse(body["credential_origin_mismatch"])
+        self.assertNotIn("SUPER_SECRET_API_TOKEN_987654", str(body))
+        self.assertNotIn("encrypted_value", body)
+        self.assertNotIn("credentialValue", body)
+        self.assertIsNone(body["baseline_started_at"])
+
+        log = AuditLog.objects.filter(
+            workspace=self.ws_a, action="monitor.updated", metadata__monitor_id=str(self.mon_a.id)
+        ).first()
+        self.assertIsNotNone(log)
+        self.assertNotIn("SUPER_SECRET_API_TOKEN_987654", str(log.metadata))
+
+    @patch("apps.core.serializers.validate_and_resolve_public_url")
+    def test_url_change_preserves_history_resets_baseline_and_pins_credentials(self, mock_validate):
+        mock_validate.return_value = ("https://new.example.com/v2/health?token=QUERY_SECRET", ["93.184.216.34"])
+        now = timezone.now()
+        old_check_1 = MonitorCheck.objects.create(
+            monitor=self.mon_a,
+            workspace=self.ws_a,
+            status=Monitor.Status.ONLINE,
+            http_status=200,
+            response_time_ms=140,
+            target_url_snapshot="https://old.example.com/health",
+            checked_at=now - timedelta(hours=2),
+        )
+        old_check_2 = MonitorCheck.objects.create(
+            monitor=self.mon_a,
+            workspace=self.ws_a,
+            status=Monitor.Status.OFFLINE,
+            http_status=503,
+            response_time_ms=900,
+            target_url_snapshot="https://old.example.com/health",
+            checked_at=now - timedelta(hours=1),
+        )
+        old_inc = Incident.objects.create(
+            workspace=self.ws_a,
+            monitor=self.mon_a,
+            title="Legacy outage",
+            status=Incident.Status.RESOLVED,
+            started_at=now - timedelta(hours=1, minutes=10),
+            resolved_at=now - timedelta(minutes=50),
+            duration_minutes=20,
+        )
+
+        self.client.force_authenticate(user=self.owner_a)
+        res = self.client.patch(
+            f"/api/v1/monitors/{self.mon_a.id}/",
+            {"url": "https://new.example.com/v2/health?token=QUERY_SECRET"},
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertIsNotNone(data["baseline_started_at"])
+        self.assertEqual(data["status"], "pending")
+        self.assertIsNone(data["last_status_code"])
+        self.assertIsNone(data["uptime_24h"])
+        self.assertIsNone(data["uptime_7d"])
+        self.assertEqual(data["historical_checks_count"], 2)
+        self.assertTrue(data["credential_origin_mismatch"])
+
+        # Historical records remain preserved in database
+        self.assertTrue(MonitorCheck.objects.filter(id=old_check_1.id).exists())
+        self.assertTrue(MonitorCheck.objects.filter(id=old_check_2.id).exists())
+        self.assertTrue(Incident.objects.filter(id=old_inc.id).exists())
+
+        # New check on the new URL computes uptime only from new baseline
+        self.mon_a.refresh_from_db()
+        MonitorCheck.objects.create(
+            monitor=self.mon_a,
+            workspace=self.ws_a,
+            status=Monitor.Status.ONLINE,
+            http_status=200,
+            response_time_ms=110,
+            target_url_snapshot="https://new.example.com/v2/health",
+            checked_at=self.mon_a.baseline_started_at + timedelta(seconds=10),
+        )
+        stats = calculate_uptime_and_coverage(self.mon_a, 24)
+        self.assertEqual(stats["total_checks"], 1)
+        self.assertEqual(stats["uptime_percent"], 100.0)
+
+        # /checks/ returns both pre-baseline and post-baseline checks accurately
+        checks_res = self.client.get(
+            f"/api/v1/monitors/{self.mon_a.id}/checks/?limit=20",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(checks_res.status_code, 200)
+        checks_data = checks_res.json()
+        self.assertEqual(len(checks_data), 3)
+        self.assertEqual(sum(1 for c in checks_data if c["is_pre_baseline"]), 2)
+        self.assertEqual(sum(1 for c in checks_data if not c["is_pre_baseline"]), 1)
+
+        # /config-history/ records sanitized URL change without query secrets or credentials
+        hist_res = self.client.get(
+            f"/api/v1/monitors/{self.mon_a.id}/config-history/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(hist_res.status_code, 200)
+        hist_data = hist_res.json()
+        url_events = [e for e in hist_data if e["action"] == "monitor.url_changed"]
+        self.assertEqual(len(url_events), 1)
+        self.assertEqual(url_events[0]["metadata"]["previous_url"], "https://old.example.com/health")
+        self.assertEqual(url_events[0]["metadata"]["new_url"], "https://new.example.com/v2/health")
+        self.assertNotIn("QUERY_SECRET", str(hist_data))
+        self.assertNotIn("SUPER_SECRET_API_TOKEN_987654", str(hist_data))
+
+        # Credential pinned to old.example.com must NEVER be sent to new.example.com
+        captured_headers = {}
+
+        class FakeResp:
+            status_code = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def iter_bytes(self):
+                yield b'{"ok": true}'
+
+        class FakeClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def stream(self, method, url, headers=None):
+                captured_headers.update(headers or {})
+                return FakeResp()
+
+        with patch("apps.core.services.validate_and_resolve_public_url", return_value=("https://new.example.com/v2/health", ["93.184.216.34"])):
+            with patch("apps.core.services.httpx.Client", FakeClient):
+                execute_monitor_check(self.mon_a)
+        self.assertNotIn("Authorization", captured_headers)
+
+    def test_ssrf_protection_on_patch(self):
+        self.client.force_authenticate(user=self.owner_a)
+        for bad_url in (
+            "http://127.0.0.1/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://localhost:8000/internal",
+        ):
+            res = self.client.patch(
+                f"/api/v1/monitors/{self.mon_a.id}/",
+                {"url": bad_url},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            )
+            self.assertEqual(res.status_code, 400)
+            self.mon_a.refresh_from_db()
+            self.assertEqual(self.mon_a.url, "https://old.example.com/health")
+
+    def test_pause_resume_and_scheduler_skip_paused_monitor(self):
+        from apps.core.models import MonitoringJob
+
+        self.client.force_authenticate(user=self.owner_a)
+        pause_res = self.client.post(
+            f"/api/v1/monitors/{self.mon_a.id}/pause/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(pause_res.status_code, 200)
+        self.assertEqual(pause_res.json()["status"], "paused")
+        self.assertFalse(pause_res.json()["is_active"])
+
+        # Scheduler execute endpoint must skip paused monitors without outbound requests
+        job = MonitoringJob.objects.create(
+            monitor=self.mon_a,
+            idempotency_key=f"paused-test-{self.mon_a.id}",
+            status=MonitoringJob.JobStatus.LEASED,
+        )
+        with patch("apps.core.views.execute_monitor_check") as mock_exec:
+            with patch("django.conf.settings.WORKER_SERVICE_TOKEN", "worker-test-secret"):
+                sched_res = self.client.post(
+                    "/api/v1/automation/execute/",
+                    {"job_id": str(job.id)},
+                    HTTP_X_WORKER_TOKEN="worker-test-secret",
+                    format="json",
+                )
+        self.assertEqual(sched_res.status_code, 200)
+        self.assertEqual(sched_res.json()["status"], "skipped_paused")
+        mock_exec.assert_not_called()
+
+        # Manual check on paused monitor persists check without unpausing
+        self.mon_a.refresh_from_db()
+        chk = MonitorCheck.objects.create(
+            monitor=self.mon_a,
+            workspace=self.ws_a,
+            status=Monitor.Status.ONLINE,
+            http_status=200,
+            response_time_ms=99,
+        )
+        from apps.core.services import update_monitor_state_and_incidents
+
+        update_monitor_state_and_incidents(self.mon_a, chk)
+        self.mon_a.refresh_from_db()
+        self.assertEqual(self.mon_a.status, Monitor.Status.PAUSED)
+        self.assertFalse(self.mon_a.is_active)
+
+        # Resume reactivates monitor for scheduled checks
+        resume_res = self.client.post(
+            f"/api/v1/monitors/{self.mon_a.id}/resume/",
+            HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+        )
+        self.assertEqual(resume_res.status_code, 200)
+        self.assertEqual(resume_res.json()["status"], "pending")
+        self.assertTrue(resume_res.json()["is_active"])
+
+    def test_delete_monitor_rbac_workspace_isolation_and_plan_limit_release(self):
+        # Viewer is denied PATCH, pause, resume, DELETE
+        self.client.force_authenticate(user=self.viewer_a)
+        for method, url in (
+            ("patch", f"/api/v1/monitors/{self.mon_a.id}/"),
+            ("post", f"/api/v1/monitors/{self.mon_a.id}/pause/"),
+            ("post", f"/api/v1/monitors/{self.mon_a.id}/resume/"),
+            ("delete", f"/api/v1/monitors/{self.mon_a.id}/"),
+        ):
+            fn = getattr(self.client, method)
+            kwargs = {"HTTP_X_WORKSPACE_ID": str(self.ws_a.id)}
+            if method == "patch":
+                kwargs["format"] = "json"
+                res = fn(url, {"name": "Blocked"}, **kwargs)
+            else:
+                res = fn(url, **kwargs)
+            self.assertEqual(res.status_code, 403)
+
+        # Foreign workspace owner cannot PATCH or DELETE mon_a
+        self.client.force_authenticate(user=self.owner_b)
+        self.assertEqual(
+            self.client.patch(
+                f"/api/v1/monitors/{self.mon_a.id}/",
+                {"name": "Stolen"},
+                HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+                format="json",
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.delete(
+                f"/api/v1/monitors/{self.mon_a.id}/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_b.id),
+            ).status_code,
+            404,
+        )
+
+        # Fill plan limit (2) and verify deleting mon_a frees a slot
+        self.client.force_authenticate(user=self.owner_a)
+        Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Second Monitor",
+            url="https://second.example.com/health",
+        )
+        with patch("apps.core.serializers.validate_and_resolve_public_url", return_value=("https://third.example.com/health", ["93.184.216.34"])):
+            blocked = self.client.post(
+                "/api/v1/monitors/",
+                {"name": "Third Monitor", "url": "https://third.example.com/health", "monitor_type": "website"},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            )
+            self.assertEqual(blocked.status_code, 403)
+
+            del_res = self.client.delete(
+                f"/api/v1/monitors/{self.mon_a.id}/",
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+            )
+            self.assertEqual(del_res.status_code, 204)
+            self.assertFalse(Monitor.objects.filter(id=self.mon_a.id).exists())
+            self.assertTrue(
+                AuditLog.objects.filter(workspace=self.ws_a, action="monitor.deleted").exists()
+            )
+
+            allowed = self.client.post(
+                "/api/v1/monitors/",
+                {"name": "Third Monitor", "url": "https://third.example.com/health", "monitor_type": "website"},
+                HTTP_X_WORKSPACE_ID=str(self.ws_a.id),
+                format="json",
+            )
+            self.assertEqual(allowed.status_code, 201)
+
+

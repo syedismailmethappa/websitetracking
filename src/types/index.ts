@@ -66,6 +66,10 @@ export interface Monitor {
   notifyOnRecovery: boolean;
   notifyOnSlow: boolean;
   hasCredential: boolean;
+  credentialOriginMismatch?: boolean;
+  isActive?: boolean;
+  baselineStartedAt?: string | null;
+  historicalChecksCount?: number;
   customHeaders: Record<string, string>;
   jsonAssertions: JsonAssertion[];
   lastJsonPreview?: string;
@@ -81,7 +85,23 @@ export interface MonitorCheck {
   dnsMs: number | null;
   tlsMs: number | null;
   errorClassification: string | null;
+  targetUrlSnapshot?: string;
+  isPreBaseline?: boolean;
   checkedAt: string;
+}
+
+export interface MonitorConfigEvent {
+  id: string;
+  action:
+    | 'monitor.created'
+    | 'monitor.updated'
+    | 'monitor.url_changed'
+    | 'monitor.paused'
+    | 'monitor.resumed'
+    | string;
+  actorEmail: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface SSLCertificate {

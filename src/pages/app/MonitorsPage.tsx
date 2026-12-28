@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Loader2,
   Lock,
@@ -14,143 +15,54 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, apiRequest } from '../../lib/api';
 import { DEMO_MONITORS } from '../../lib/demoData';
+import {
+  deleteMonitor,
+  fetchMonitorChecks,
+  fetchMonitorConfigHistory,
+  isMonitorPaused,
+  isViewerRole,
+  mapApiCheck,
+  mapApiMonitor,
+  parseStatusCodes,
+  parseTagsInput,
+  pauseMonitor,
+  resumeMonitor,
+  updateMonitor,
+  type ApiMonitorPayload,
+  type RunCheckResponse,
+} from '../../lib/monitors';
 import type {
   CheckIntervalMinutes,
   HttpMethod,
   JsonAssertion,
   Monitor,
   MonitorCheck,
-  MonitorStatus,
   MonitorType,
 } from '../../types';
 import { MonitorStatusText } from '../../components/common/StatusText';
-import { formatISTShort, redactSecretsInText } from '../../lib/utils';
-
-interface ApiMonitorPayload {
-  id: string;
-  name: string;
-  url: string;
-  monitor_type: MonitorType;
-  http_method: HttpMethod;
-  expected_status_codes?: number[];
-  timeout_seconds?: number;
-  interval_minutes?: CheckIntervalMinutes;
-  retry_threshold?: number;
-  recovery_threshold?: number;
-  response_threshold_ms?: number;
-  tags?: string[];
-  status?: MonitorStatus;
-  uptime_24h?: number | null;
-  uptime_7d?: number | null;
-  uptime_30d?: number | null;
-  coverage_percent?: number | null;
-  avg_response_ms?: number | null;
-  last_status_code?: number | null;
-  last_response_ms?: number | null;
-  last_error_class?: string | null;
-  last_checked_at?: string | null;
-  notify_on_down?: boolean;
-  notify_on_recovery?: boolean;
-  notify_on_slow?: boolean;
-  hasCredential?: boolean;
-  custom_headers?: Record<string, string>;
-  json_assertions?: JsonAssertion[];
-  last_json_preview?: string;
-}
-
-interface ApiMonitorCheckPayload {
-  id: string;
-  monitor: string;
-  status: MonitorStatus;
-  http_status: number | null;
-  response_time_ms: number | null;
-  dns_ms: number | null;
-  tls_ms: number | null;
-  error_classification: string | null;
-  checked_at: string;
-}
-
-interface RunCheckResponse {
-  check: ApiMonitorCheckPayload;
-  monitor: ApiMonitorPayload;
-}
-
-function mapApiMonitor(raw: ApiMonitorPayload): Monitor {
-  return {
-    id: raw.id,
-    name: raw.name,
-    url: raw.url,
-    type: raw.monitor_type,
-    method: raw.http_method,
-    expectedStatusCodes: Array.isArray(raw.expected_status_codes) ? raw.expected_status_codes : [200],
-    timeoutSeconds: raw.timeout_seconds ?? 10,
-    intervalMinutes: (raw.interval_minutes ?? 5) as CheckIntervalMinutes,
-    retryThreshold: raw.retry_threshold ?? 2,
-    recoveryThreshold: raw.recovery_threshold ?? 2,
-    responseThresholdMs: raw.response_threshold_ms ?? 1000,
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
-    status: raw.status ?? 'pending',
-    uptime24h: raw.uptime_24h ?? null,
-    uptime7d: raw.uptime_7d ?? null,
-    uptime30d: raw.uptime_30d ?? null,
-    coveragePercent: raw.coverage_percent ?? 0,
-    avgResponseMs: raw.avg_response_ms ?? raw.last_response_ms ?? null,
-    lastStatusCode: raw.last_status_code ?? null,
-    dnsResolutionMs: null,
-    tlsHandshakeMs: null,
-    lastErrorClass: raw.last_error_class || null,
-    lastCheckedAt: raw.last_checked_at ?? null,
-    notifyOnDown: raw.notify_on_down ?? true,
-    notifyOnRecovery: raw.notify_on_recovery ?? true,
-    notifyOnSlow: raw.notify_on_slow ?? true,
-    hasCredential: Boolean(raw.hasCredential),
-    customHeaders: raw.custom_headers ?? {},
-    jsonAssertions: Array.isArray(raw.json_assertions) ? raw.json_assertions : [],
-    lastJsonPreview: raw.last_json_preview || undefined,
-  };
-}
-
-function mapApiCheck(raw: ApiMonitorCheckPayload, monitorName: string): MonitorCheck {
-  return {
-    id: raw.id,
-    monitorId: raw.monitor,
-    monitorName,
-    status: raw.status,
-    httpStatus: raw.http_status,
-    responseTimeMs: raw.response_time_ms,
-    dnsMs: raw.dns_ms,
-    tlsMs: raw.tls_ms,
-    errorClassification: raw.error_classification || null,
-    checkedAt: raw.checked_at,
-  };
-}
-
-function parseStatusCodes(input: string): number[] | null {
-  const parts = input
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (parts.length === 0) return null;
-  const codes: number[] = [];
-  for (const part of parts) {
-    const num = Number(part);
-    if (!Number.isInteger(num) || num < 100 || num > 599) {
-      return null;
-    }
-    if (!codes.includes(num)) codes.push(num);
-  }
-  return codes;
-}
+import { MonitorActionMenu } from '../../components/monitors/MonitorActionMenu';
+import { EditMonitorModal } from '../../components/monitors/EditMonitorModal';
+import { DeleteMonitorModal } from '../../components/monitors/DeleteMonitorModal';
+import { MonitorHistoryDrawer } from '../../components/monitors/MonitorHistoryDrawer';
+import { formatISTShort } from '../../lib/utils';
 
 export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
   const { mode, activeWorkspace, isAuthenticated, checkingHealth } = useAuth();
   const queryClient = useQueryClient();
   const isLive = mode === 'live';
+  const canWrite = !isViewerRole(activeWorkspace?.role);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedMonitor, setSelectedMonitor] = useState<Monitor | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // Action modal state
+  const [editingMonitor, setEditingMonitor] = useState<Monitor | null>(null);
+  const [editError, setEditError] = useState('');
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+  const [deletingMonitor, setDeletingMonitor] = useState<Monitor | null>(null);
+  const [deleteError, setDeleteError] = useState('');
 
   // Page-level feedback banners
   const [successBanner, setSuccessBanner] = useState<{
@@ -160,6 +72,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
   const [actionError, setActionError] = useState<string>('');
   const [lastCheckFeedback, setLastCheckFeedback] = useState<MonitorCheck | null>(null);
   const [runningMonitorId, setRunningMonitorId] = useState<string | null>(null);
+  const [togglingPauseId, setTogglingPauseId] = useState<string | null>(null);
 
   // Create form state
   const [name, setName] = useState('');
@@ -196,20 +109,23 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
     },
   });
 
-  // Fetch real persisted checks for inspected monitor when live and authenticated
+  // Fetch real persisted checks for inspected monitor
   const checksQuery = useQuery({
     queryKey: ['monitor-checks', activeWorkspace?.id ?? 'default', selectedMonitor?.id ?? 'none'],
     enabled: isLive && isAuthenticated && !checkingHealth && Boolean(selectedMonitor?.id),
     retry: (failureCount, err) =>
       !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
-    queryFn: async () => {
-      const monitorId = selectedMonitor!.id;
-      const rows = await apiRequest<ApiMonitorCheckPayload[]>(
-        `/api/v1/monitors/${monitorId}/checks/`,
-        { workspaceId: activeWorkspace?.id }
-      );
-      return rows.map((row) => mapApiCheck(row, selectedMonitor!.name));
-    },
+    queryFn: () =>
+      fetchMonitorChecks(selectedMonitor!.id, selectedMonitor!.name, activeWorkspace?.id, 50),
+  });
+
+  // Fetch real audited config history for inspected monitor
+  const configHistoryQuery = useQuery({
+    queryKey: ['monitor-config-history', activeWorkspace?.id ?? 'default', selectedMonitor?.id ?? 'none'],
+    enabled: isLive && isAuthenticated && !checkingHealth && Boolean(selectedMonitor?.id),
+    retry: (failureCount, err) =>
+      !(err instanceof ApiError && (err.status === 401 || err.status === 403)) && failureCount < 1,
+    queryFn: () => fetchMonitorConfigHistory(selectedMonitor!.id, activeWorkspace?.id),
   });
 
   const allMonitors = useMemo(() => {
@@ -261,11 +177,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
         });
       }
 
-      const tags = tagsInput
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-
+      const tags = parseTagsInput(tagsInput);
       const jsonAssertions: JsonAssertion[] =
         defaultType === 'api' && jsonField.trim()
           ? [
@@ -326,6 +238,126 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
     },
   });
 
+  // Real PATCH /api/v1/monitors/<id>/
+  const updateMonitorMutation = useMutation({
+    mutationFn: async ({
+      monitor,
+      payload,
+      urlChanged,
+    }: {
+      monitor: Monitor;
+      payload: Record<string, unknown>;
+      urlChanged: boolean;
+    }) => {
+      const updated = await updateMonitor(monitor.id, payload, activeWorkspace?.id);
+      return { updated, urlChanged };
+    },
+    onSuccess: async ({ updated, urlChanged }) => {
+      setEditError('');
+      setEditFieldErrors({});
+      setActionError('');
+      setEditingMonitor(null);
+      setSelectedMonitor((prev) => (prev && prev.id === updated.id ? updated : prev));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['monitors'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['monitor-checks', activeWorkspace?.id ?? 'default', updated.id],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ['monitor-config-history', activeWorkspace?.id ?? 'default', updated.id],
+        }),
+        queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+      ]);
+      setSuccessBanner({
+        message: urlChanged
+          ? `Monitor "${updated.name}" updated. Historical records were preserved and a new monitoring baseline started for the new URL.`
+          : `Monitor "${updated.name}" configuration saved.`,
+        monitor: isMonitorPaused(updated) ? undefined : updated,
+      });
+    },
+    onError: (err) => {
+      if (err instanceof ApiError) {
+        setEditError(err.detail);
+        setEditFieldErrors(err.fieldErrors);
+      } else {
+        setEditError(err instanceof Error ? err.message : 'Unable to update monitor.');
+        setEditFieldErrors({});
+      }
+    },
+  });
+
+  // Real POST /api/v1/monitors/<id>/pause/ or /resume/
+  const togglePauseMutation = useMutation({
+    mutationFn: async (monitor: Monitor) => {
+      setTogglingPauseId(monitor.id);
+      const wasPaused = isMonitorPaused(monitor);
+      const updated = wasPaused
+        ? await resumeMonitor(monitor.id, activeWorkspace?.id)
+        : await pauseMonitor(monitor.id, activeWorkspace?.id);
+      return { updated, wasPaused };
+    },
+    onSuccess: async ({ updated, wasPaused }) => {
+      setActionError('');
+      setSelectedMonitor((prev) => (prev && prev.id === updated.id ? updated : prev));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['monitors'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['monitor-config-history', activeWorkspace?.id ?? 'default', updated.id],
+        }),
+      ]);
+      setSuccessBanner({
+        message: wasPaused
+          ? `Monitor "${updated.name}" resumed. Scheduled checks are active again.`
+          : `Monitor "${updated.name}" paused. Scheduled checks are suspended and history is preserved.`,
+        monitor: wasPaused ? updated : undefined,
+      });
+    },
+    onError: (err) => {
+      const msg =
+        err instanceof ApiError
+          ? err.detail
+          : err instanceof Error
+          ? err.message
+          : 'Unable to change monitor state.';
+      setActionError(`Pause/Resume failed: ${msg}`);
+    },
+    onSettled: () => {
+      setTogglingPauseId(null);
+    },
+  });
+
+  // Real DELETE /api/v1/monitors/<id>/
+  const deleteMonitorMutation = useMutation({
+    mutationFn: async (monitor: Monitor) => {
+      await deleteMonitor(monitor.id, activeWorkspace?.id);
+      return monitor;
+    },
+    onSuccess: async (removed) => {
+      setDeleteError('');
+      setActionError('');
+      setDeletingMonitor(null);
+      setSelectedMonitor((prev) => (prev && prev.id === removed.id ? null : prev));
+      setSuccessBanner((prev) => (prev?.monitor?.id === removed.id ? null : prev));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['monitors'] }),
+        queryClient.invalidateQueries({ queryKey: ['analytics'] }),
+        queryClient.invalidateQueries({ queryKey: ['status-pages'] }),
+      ]);
+      setSuccessBanner({
+        message: `Monitor "${removed.name}" was deleted from the workspace database.`,
+      });
+    },
+    onError: (err) => {
+      const msg =
+        err instanceof ApiError
+          ? err.detail
+          : err instanceof Error
+          ? err.message
+          : 'Unable to delete monitor.';
+      setDeleteError(msg);
+    },
+  });
+
   // Real POST /api/v1/monitors/<id>/run-check/
   const runCheckMutation = useMutation({
     mutationFn: async (monitor: Monitor) => {
@@ -347,7 +379,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
           check.httpStatus ?? 'N/A'
         } · ${check.responseTimeMs !== null ? `${check.responseTimeMs} ms` : '—'}${
           check.errorClassification ? ` · ${check.errorClassification}` : ''
-        }`,
+        }${isMonitorPaused(monitor) ? ' (monitor remains paused)' : ''}`,
         monitor,
       });
       setSelectedMonitor((prev) => (prev && prev.id === monitor.id ? monitor : prev));
@@ -382,6 +414,10 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
       );
       return;
     }
+    if (!canWrite) {
+      setFormError('Viewer role cannot create monitors.');
+      return;
+    }
     createMonitorMutation.mutate();
   };
 
@@ -394,7 +430,35 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
       );
       return;
     }
+    if (!canWrite) {
+      setActionError('Viewer role cannot run manual checks.');
+      return;
+    }
     runCheckMutation.mutate(monitor);
+  };
+
+  const handleOpenEdit = (monitor: Monitor) => {
+    setEditError('');
+    setEditFieldErrors({});
+    setEditingMonitor(monitor);
+  };
+
+  const handleTogglePause = (monitor: Monitor) => {
+    setActionError('');
+    if (!isLive) {
+      setActionError('Preview Mode is read-only. Connect the Django backend to pause or resume monitors.');
+      return;
+    }
+    if (!canWrite) {
+      setActionError('Viewer role cannot pause or resume monitors.');
+      return;
+    }
+    togglePauseMutation.mutate(monitor);
+  };
+
+  const handleOpenDelete = (monitor: Monitor) => {
+    setDeleteError('');
+    setDeletingMonitor(monitor);
   };
 
   return (
@@ -409,6 +473,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               ? 'Public HTTP/HTTPS availability, DNS resolution, TLS verification, and configurable failure thresholds.'
               : 'JSON payload assertions, latency thresholds, safe custom headers, and secret-redacted previews.'}
             {activeWorkspace ? ` · Limit: ${activeWorkspace.monitorLimit} monitors` : ''}
+            {!canWrite ? ' · Read-only Viewer role' : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -425,12 +490,14 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
           )}
           <button
             type="button"
+            disabled={isLive && !canWrite}
+            title={isLive && !canWrite ? 'Viewer role cannot create monitors' : undefined}
             onClick={() => {
               setFormError('');
               setFieldErrors({});
               setCreateOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             New {defaultType === 'website' ? 'Website' : 'API'} Monitor
@@ -449,7 +516,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
             <span className="break-words">{successBanner.message}</span>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            {successBanner.monitor && isLive && (
+            {successBanner.monitor && isLive && canWrite && (
               <button
                 type="button"
                 onClick={() => handleRunCheck(successBanner.monitor!)}
@@ -533,13 +600,13 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
           />
         </div>
 
-        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
+        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 overflow-x-auto">
           {['all', 'online', 'degraded', 'offline', 'pending', 'paused'].map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setStatusFilter(st)}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors ${
+              className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors whitespace-nowrap ${
                 statusFilter === st
                   ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400'
@@ -563,7 +630,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               <th className="py-3 px-4 font-medium text-right">Uptime (7d)</th>
               <th className="py-3 px-4 font-medium text-right">Latency</th>
               <th className="py-3 px-4 font-medium text-right">Last Checked</th>
-              <th className="py-3 px-5 font-medium text-right">Action</th>
+              <th className="py-3 px-5 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -586,280 +653,147 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                 </td>
               </tr>
             ) : (
-              filtered.map((mon) => {
-                const isRunning = runningMonitorId === mon.id;
-                return (
-                  <tr
-                    key={mon.id}
-                    onClick={() => {
-                      setLastCheckFeedback(null);
-                      setSelectedMonitor(mon);
-                    }}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
-                  >
-                    <td className="py-3.5 px-5">
-                      <div className="font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                        <span>{mon.name}</span>
-                        {mon.hasCredential && (
-                          <Lock className="w-3 h-3 text-slate-400" aria-label="Encrypted credential attached" />
-                        )}
-                      </div>
-                      <div className="font-mono-tabular text-[11px] text-slate-500 mt-0.5">
-                        {mon.method} · {mon.url}
-                      </div>
-                      {mon.tags.length > 0 && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">{mon.tags.join(' · ')}</div>
+              filtered.map((mon) => (
+                <tr
+                  key={mon.id}
+                  onClick={() => {
+                    setLastCheckFeedback(null);
+                    setSelectedMonitor(mon);
+                  }}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                >
+                  <td className="py-3.5 px-5">
+                    <div className="font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                      <span>{mon.name}</span>
+                      {mon.hasCredential && (
+                        <Lock className="w-3 h-3 text-slate-400" aria-label="Encrypted credential attached" />
                       )}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <MonitorStatusText status={mon.status} />
-                    </td>
-                    <td className="py-3.5 px-4 font-mono-tabular text-slate-600 dark:text-slate-300">
-                      {mon.intervalMinutes}m
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
-                      {mon.lastStatusCode ?? '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
-                      {mon.uptime7d !== null ? `${mon.uptime7d.toFixed(2)}%` : '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
-                      {mon.avgResponseMs !== null ? `${mon.avgResponseMs} ms` : '—'}
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-500 whitespace-nowrap">
-                      {formatISTShort(mon.lastCheckedAt)}
-                    </td>
-                    <td
-                      className="py-3.5 px-5 text-right whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        disabled={!isLive || isRunning}
-                        title={
-                          isLive
-                            ? 'Execute a real HTTP check via Django'
-                            : 'Connect Django backend to run real checks'
-                        }
-                        onClick={() => handleRunCheck(mon)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                      >
-                        {isRunning ? (
-                          <>
-                            <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                            Checking
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3 h-3" aria-hidden="true" />
-                            Run Check
-                          </>
+                      {mon.credentialOriginMismatch && (
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 text-amber-500"
+                          aria-label="Stored credential origin differs from current URL"
+                        />
+                      )}
+                    </div>
+                    <div className="font-mono-tabular text-[11px] text-slate-500 mt-0.5 break-all">
+                      {mon.method} · {mon.url}
+                    </div>
+                    {(mon.tags.length > 0 || mon.baselineStartedAt) && (
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        {mon.tags.length > 0 && <span>{mon.tags.join(' · ')}</span>}
+                        {mon.baselineStartedAt && (
+                          <span className="text-indigo-600 dark:text-indigo-400">
+                            New baseline {formatISTShort(mon.baselineStartedAt)}
+                          </span>
                         )}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4">
+                    <MonitorStatusText status={mon.status} />
+                  </td>
+                  <td className="py-3.5 px-4 font-mono-tabular text-slate-600 dark:text-slate-300">
+                    {mon.intervalMinutes}m
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                    {mon.lastStatusCode ?? '—'}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                    {mon.uptime7d !== null ? `${mon.uptime7d.toFixed(2)}%` : '—'}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                    {mon.avgResponseMs !== null ? `${mon.avgResponseMs} ms` : '—'}
+                  </td>
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-500 whitespace-nowrap">
+                    {formatISTShort(mon.lastCheckedAt)}
+                  </td>
+                  <td
+                    className="py-3.5 px-5 text-right whitespace-nowrap"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <MonitorActionMenu
+                      monitor={mon}
+                      isLive={isLive}
+                      canWrite={canWrite}
+                      isRunning={runningMonitorId === mon.id}
+                      isTogglingPause={togglingPauseId === mon.id}
+                      onRunCheck={handleRunCheck}
+                      onEdit={handleOpenEdit}
+                      onTogglePause={handleTogglePause}
+                      onViewHistory={(target) => {
+                        setLastCheckFeedback(null);
+                        setSelectedMonitor(target);
+                      }}
+                      onDelete={handleOpenDelete}
+                    />
+                  </td>
+                </tr>
+              ))
             )}
           </tbody>
         </table>
       </div>
 
-      {/* Monitor Inspector Drawer */}
-      {selectedMonitor && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-slate-950/60"
-          onClick={() => setSelectedMonitor(null)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="w-full max-w-lg bg-white dark:bg-[#0D1424] border-l border-slate-200 dark:border-slate-800 h-full overflow-y-auto p-6 space-y-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <h3 className="text-lg font-semibold text-slate-900 dark:text-white truncate">
-                  {selectedMonitor.name}
-                </h3>
-                <p className="text-xs font-mono-tabular text-slate-500 mt-1 break-all">
-                  {selectedMonitor.method} {selectedMonitor.url}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedMonitor(null)}
-                aria-label="Close inspector"
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Monitor History & Config Audit Drawer */}
+      <MonitorHistoryDrawer
+        monitor={selectedMonitor}
+        isLive={isLive}
+        canWrite={canWrite}
+        isRunning={selectedMonitor ? runningMonitorId === selectedMonitor.id : false}
+        isTogglingPause={selectedMonitor ? togglingPauseId === selectedMonitor.id : false}
+        lastCheckFeedback={lastCheckFeedback}
+        checks={checksQuery.data ?? []}
+        checksLoading={checksQuery.isLoading}
+        checksError={
+          checksQuery.isError
+            ? checksQuery.error instanceof Error
+              ? checksQuery.error.message
+              : 'Request failed'
+            : null
+        }
+        configEvents={configHistoryQuery.data ?? []}
+        configLoading={configHistoryQuery.isLoading}
+        configError={
+          configHistoryQuery.isError
+            ? configHistoryQuery.error instanceof Error
+              ? configHistoryQuery.error.message
+              : 'Request failed'
+            : null
+        }
+        onClose={() => setSelectedMonitor(null)}
+        onRunCheck={handleRunCheck}
+        onEdit={handleOpenEdit}
+        onTogglePause={handleTogglePause}
+      />
 
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={!isLive || runningMonitorId === selectedMonitor.id}
-                onClick={() => handleRunCheck(selectedMonitor)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {runningMonitorId === selectedMonitor.id ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                    Running real check...
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                    Run Check Now
-                  </>
-                )}
-              </button>
-              {!isLive && (
-                <span className="text-[11px] text-amber-700 dark:text-amber-300">
-                  Requires live Django API
-                </span>
-              )}
-            </div>
+      {/* Edit Monitor Modal */}
+      <EditMonitorModal
+        monitor={editingMonitor}
+        isLive={isLive}
+        isSaving={updateMonitorMutation.isPending}
+        serverError={editError}
+        serverFieldErrors={editFieldErrors}
+        onClose={() => {
+          setEditingMonitor(null);
+          setEditError('');
+          setEditFieldErrors({});
+        }}
+        onSave={(monitor, payload, urlChanged) =>
+          updateMonitorMutation.mutate({ monitor, payload, urlChanged })
+        }
+      />
 
-            {lastCheckFeedback && lastCheckFeedback.monitorId === selectedMonitor.id && (
-              <div className="rounded-lg border border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 p-3 text-xs text-indigo-900 dark:text-indigo-200 space-y-1">
-                <p className="font-medium">Latest check persisted</p>
-                <p className="font-mono-tabular">
-                  Status: {lastCheckFeedback.status} · HTTP {lastCheckFeedback.httpStatus ?? 'N/A'} ·{' '}
-                  {lastCheckFeedback.responseTimeMs !== null ? `${lastCheckFeedback.responseTimeMs} ms` : '—'}
-                </p>
-                {lastCheckFeedback.errorClassification && (
-                  <p className="text-red-700 dark:text-red-300">{lastCheckFeedback.errorClassification}</p>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-4 border-y border-slate-200 dark:border-slate-800 py-4 text-xs">
-              <div>
-                <p className="text-slate-500">Status</p>
-                <div className="mt-1">
-                  <MonitorStatusText status={selectedMonitor.status} />
-                </div>
-              </div>
-              <div>
-                <p className="text-slate-500">Last HTTP status</p>
-                <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
-                  {selectedMonitor.lastStatusCode ?? 'Not checked yet'}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Expected HTTP codes</p>
-                <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
-                  {selectedMonitor.expectedStatusCodes.join(', ')}
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Monitoring coverage (7d)</p>
-                <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
-                  {selectedMonitor.coveragePercent.toFixed(1)}%
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Retry / Recovery threshold</p>
-                <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
-                  {selectedMonitor.retryThreshold} fails / {selectedMonitor.recoveryThreshold} ok
-                </p>
-              </div>
-              <div>
-                <p className="text-slate-500">Timeout</p>
-                <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
-                  {selectedMonitor.timeoutSeconds}s
-                </p>
-              </div>
-            </div>
-
-            {selectedMonitor.lastErrorClass && (
-              <div className="rounded-lg border border-red-500/30 bg-red-50 dark:bg-red-500/10 p-3 text-xs text-red-700 dark:text-red-300">
-                <p className="font-medium">Last error classification</p>
-                <p className="mt-1">{selectedMonitor.lastErrorClass}</p>
-              </div>
-            )}
-
-            {isLive && (
-              <div>
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-white mb-2">
-                  Persisted Check History
-                </h4>
-                {checksQuery.isLoading ? (
-                  <p className="text-xs text-slate-500">Loading check history...</p>
-                ) : checksQuery.isError ? (
-                  <p className="text-xs text-red-600 dark:text-red-400">
-                    Unable to load checks:{' '}
-                    {checksQuery.error instanceof Error ? checksQuery.error.message : 'Request failed'}
-                  </p>
-                ) : (checksQuery.data ?? []).length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No checks recorded yet. Click &quot;Run Check Now&quot; to record the first real check.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800 max-h-64 overflow-y-auto">
-                    {(checksQuery.data ?? []).map((chk) => (
-                      <div key={chk.id} className="py-2.5 flex items-center justify-between gap-2 text-[11px]">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <MonitorStatusText status={chk.status} />
-                            <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
-                              HTTP {chk.httpStatus ?? '—'}
-                            </span>
-                            <span className="font-mono-tabular text-slate-500">
-                              {chk.responseTimeMs !== null ? `${chk.responseTimeMs} ms` : '—'}
-                            </span>
-                          </div>
-                          {chk.errorClassification && (
-                            <p className="text-red-600 dark:text-red-400 mt-0.5 truncate">
-                              {chk.errorClassification}
-                            </p>
-                          )}
-                        </div>
-                        <span className="font-mono-tabular text-slate-400 whitespace-nowrap shrink-0">
-                          {formatISTShort(chk.checkedAt)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {selectedMonitor.jsonAssertions.length > 0 && (
-              <div>
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-white mb-2">JSON Assertions</h4>
-                <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
-                  {selectedMonitor.jsonAssertions.map((a, i) => (
-                    <div key={i} className="py-2 flex items-center justify-between text-xs">
-                      <span className="font-mono-tabular text-slate-800 dark:text-slate-200">{a.field}</span>
-                      <span className="font-mono-tabular text-slate-500">
-                        {a.expectedValue ? `== "${a.expectedValue}"` : 'required'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {selectedMonitor.lastJsonPreview && (
-              <div>
-                <h4 className="text-xs font-semibold text-slate-900 dark:text-white mb-2">
-                  Response JSON Preview (secrets redacted)
-                </h4>
-                <pre className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080D17] p-3 text-[11px] font-mono-tabular text-slate-800 dark:text-slate-200 overflow-x-auto">
-                  {redactSecretsInText(selectedMonitor.lastJsonPreview)}
-                </pre>
-              </div>
-            )}
-
-            <p className="text-[11px] text-slate-500">
-              Outbound checks enforce strict public IPv4/IPv6 validation, redirect re-validation, TLS verification, and never execute user scripts.
-            </p>
-          </div>
-        </div>
-      )}
+      {/* Delete Monitor Confirmation Modal */}
+      <DeleteMonitorModal
+        monitor={deletingMonitor}
+        isDeleting={deleteMonitorMutation.isPending}
+        error={deleteError}
+        onClose={() => {
+          setDeletingMonitor(null);
+          setDeleteError('');
+        }}
+        onConfirm={(monitor) => deleteMonitorMutation.mutate(monitor)}
+      />
 
       {/* Create Monitor Modal */}
       {createOpen && (
@@ -1117,7 +1051,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={!isLive || createMonitorMutation.isPending}
+                  disabled={!isLive || !canWrite || createMonitorMutation.isPending}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {createMonitorMutation.isPending ? (
