@@ -8,7 +8,7 @@ const MONITOR_META: Record<
 > = {
   online: {
     label: 'Online',
-    colorClass: 'text-emerald-600 dark:text-[#22C55E]',
+    colorClass: 'text-[#047857] dark:text-[#22C55E]',
     Icon: CheckCircle2,
   },
   offline: {
@@ -23,17 +23,17 @@ const MONITOR_META: Record<
   },
   paused: {
     label: 'Paused',
-    colorClass: 'text-slate-500 dark:text-slate-400',
+    colorClass: 'text-[#52645D] dark:text-[#64748B]',
     Icon: PauseCircle,
   },
   pending: {
     label: 'Pending',
-    colorClass: 'text-cyan-600 dark:text-[#22D3EE]',
+    colorClass: 'text-sky-600 dark:text-[#38BDF8]',
     Icon: Clock,
   },
   unknown: {
-    label: 'Unknown',
-    colorClass: 'text-slate-500 dark:text-slate-400',
+    label: 'Insufficient Data',
+    colorClass: 'text-[#52645D] dark:text-[#64748B]',
     Icon: HelpCircle,
   },
 };
@@ -52,8 +52,8 @@ export function MonitorStatusText({ status, className }: { status: MonitorStatus
 const INCIDENT_META: Record<IncidentStatus, { label: string; colorClass: string }> = {
   investigating: { label: 'Investigating', colorClass: 'text-red-600 dark:text-[#EF4444]' },
   identified: { label: 'Identified', colorClass: 'text-amber-600 dark:text-[#F59E0B]' },
-  monitoring: { label: 'Monitoring', colorClass: 'text-cyan-600 dark:text-[#22D3EE]' },
-  resolved: { label: 'Resolved', colorClass: 'text-emerald-600 dark:text-[#22C55E]' },
+  monitoring: { label: 'Monitoring', colorClass: 'text-sky-600 dark:text-[#38BDF8]' },
+  resolved: { label: 'Resolved', colorClass: 'text-[#047857] dark:text-[#22C55E]' },
 };
 
 export function IncidentStatusText({ status }: { status: IncidentStatus }) {

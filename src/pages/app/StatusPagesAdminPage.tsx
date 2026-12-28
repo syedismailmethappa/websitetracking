@@ -67,7 +67,7 @@ const DEFAULT_EDITOR: EditorState = {
   description: '',
   logoLabel: '',
   logoUrl: '',
-  accentColor: '#6366F1',
+  accentColor: '#10B981',
   brandBgColor: '',
   theme: 'dark',
   isPublic: false,
@@ -83,7 +83,7 @@ function buildEditorFromPage(page: StatusPageConfig): EditorState {
     description: page.description,
     logoLabel: page.logoLabel || page.title,
     logoUrl: page.logoUrl || '',
-    accentColor: sanitizeHexColor(page.accentColor, '#6366F1'),
+    accentColor: sanitizeHexColor(page.accentColor, '#10B981'),
     brandBgColor: page.brandBgColor || '',
     theme: page.theme || 'dark',
     isPublic: page.isPublic,
@@ -161,7 +161,7 @@ export function StatusPagesAdminPage() {
         description: state.description.trim(),
         logo_label: (state.logoLabel || state.title).trim(),
         logo_url: sanitizeLogoUrl(state.logoUrl),
-        accent_color: sanitizeHexColor(state.accentColor, '#6366F1'),
+        accent_color: sanitizeHexColor(state.accentColor, '#10B981'),
         brand_bg_color: state.brandBgColor.trim()
           ? sanitizeHexColor(state.brandBgColor, '')
           : '',
@@ -283,7 +283,7 @@ export function StatusPagesAdminPage() {
       return;
     }
     if (!/^#[0-9A-Fa-f]{6}$/.test(editor.accentColor.trim())) {
-      setFormError('Accent color must be a 6-digit hex color (e.g. #6366F1).');
+      setFormError('Accent color must be a 6-digit hex color (e.g. #10B981).');
       return;
     }
     if (editor.brandBgColor.trim() && !/^#[0-9A-Fa-f]{6}$/.test(editor.brandBgColor.trim())) {
@@ -309,7 +309,7 @@ export function StatusPagesAdminPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Public Status Pages
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -324,7 +324,7 @@ export function StatusPagesAdminPage() {
               setFormError(null);
               setEditor({ ...DEFAULT_EDITOR });
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             New Status Page
@@ -339,7 +339,7 @@ export function StatusPagesAdminPage() {
       )}
 
       {isLive && !canManage && (
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+        <div className="rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-slate-50 dark:bg-slate-900/50 px-4 py-3 text-xs text-[#52645D] dark:text-[#94A3B8]">
           Your workspace role (<span className="capitalize">{activeWorkspace?.role}</span>) has read-only access. Only workspace Owners and Admins can modify or publish status pages.
         </div>
       )}
@@ -366,16 +366,16 @@ export function StatusPagesAdminPage() {
       )}
 
       {isLive && pagesQuery.isLoading ? (
-        <div className="h-44 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] animate-pulse" />
+        <div className="h-44 rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] animate-pulse" />
       ) : isLive && pagesQuery.isError ? (
         <div className="rounded-xl border border-red-500/30 bg-red-50 dark:bg-red-500/10 p-5 text-xs text-red-800 dark:text-red-200">
           Failed to load status pages:{' '}
           {pagesQuery.error instanceof Error ? pagesQuery.error.message : 'Unknown error'}
         </div>
       ) : pages.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-10 text-center space-y-3">
+        <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-10 text-center space-y-3">
           <Globe className="w-7 h-7 mx-auto text-slate-400" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+          <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             No status pages yet
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
@@ -389,17 +389,17 @@ export function StatusPagesAdminPage() {
             return (
               <div
                 key={page.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 space-y-4"
+                className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5 space-y-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: sanitizeHexColor(page.accentColor, '#6366F1') }}
+                        style={{ backgroundColor: sanitizeHexColor(page.accentColor, '#10B981') }}
                         aria-hidden="true"
                       />
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-white truncate">
+                      <h3 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC] truncate">
                         {page.title}
                       </h3>
                     </div>
@@ -418,7 +418,7 @@ export function StatusPagesAdminPage() {
                       {page.updatedAt ? ` · Updated ${formatIST(page.updatedAt)}` : ''}
                     </p>
                     {page.description && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400 pt-0.5">
+                      <p className="text-xs text-[#52645D] dark:text-[#94A3B8] pt-0.5">
                         {page.description}
                       </p>
                     )}
@@ -430,7 +430,7 @@ export function StatusPagesAdminPage() {
                         type="button"
                         disabled={previewLoadingId === page.id}
                         onClick={() => handleOpenPreview(page)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
                       >
                         <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                         {previewLoadingId === page.id ? 'Loading…' : 'Preview'}
@@ -440,7 +440,7 @@ export function StatusPagesAdminPage() {
                     <button
                       type="button"
                       onClick={() => handleCopyUrl(page)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       {copiedId === page.id ? (
                         <>
@@ -458,7 +458,7 @@ export function StatusPagesAdminPage() {
                     {(page.isPublic || !isLive) && (
                       <Link
                         to={`/status/${page.slug}`}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors whitespace-nowrap"
                       >
                         Open
                         <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
@@ -473,7 +473,7 @@ export function StatusPagesAdminPage() {
                             setFormError(null);
                             setEditor(buildEditorFromPage(page));
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                           Edit
@@ -487,7 +487,7 @@ export function StatusPagesAdminPage() {
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                             page.isPublic
                               ? 'border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-500/10'
-                              : 'bg-[#6366F1] hover:bg-indigo-500 text-white'
+                              : 'bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white'
                           }`}
                         >
                           {page.isPublic ? (
@@ -515,7 +515,7 @@ export function StatusPagesAdminPage() {
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+                              className="px-2 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs text-[#52645D] dark:text-[#94A3B8] cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -525,7 +525,7 @@ export function StatusPagesAdminPage() {
                             type="button"
                             onClick={() => setConfirmDeleteId(page.id)}
                             aria-label={`Delete ${page.title}`}
-                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/40 transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:border-red-500/40 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
@@ -536,14 +536,14 @@ export function StatusPagesAdminPage() {
                 </div>
 
                 {page.components.length > 0 && (
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-3 divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <div className="border-t border-[#DDE7E3] dark:border-[#1D2B35] pt-3 divide-y divide-[#DDE7E3]/60 dark:divide-[#1D2B35]/70">
                     {page.components.map((comp) => (
                       <div
                         key={comp.id}
                         className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
                         <div className="min-w-0">
-                          <span className="font-medium text-slate-900 dark:text-white">
+                          <span className="font-medium text-[#10241D] dark:text-[#F8FAFC]">
                             {comp.name}
                           </span>
                           <span className="text-slate-500 ml-2">
@@ -573,12 +573,12 @@ export function StatusPagesAdminPage() {
         >
           <form
             onSubmit={handleSubmitEditor}
-            className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111C30] overflow-hidden"
+            className="w-full max-w-3xl max-h-[90vh] flex flex-col rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] overflow-hidden"
           >
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-[#DDE7E3] dark:border-[#1D2B35] flex items-center justify-between">
               <h3
                 id="status-page-editor-title"
-                className="text-base font-semibold text-slate-900 dark:text-white"
+                className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]"
               >
                 {editor.editingId ? 'Edit Status Page' : 'Create Status Page'}
               </h3>
@@ -586,7 +586,7 @@ export function StatusPagesAdminPage() {
                 type="button"
                 onClick={() => setEditor(null)}
                 aria-label="Close editor"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -604,7 +604,7 @@ export function StatusPagesAdminPage() {
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Page name</span>
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">Page name</span>
                   <input
                     type="text"
                     required
@@ -623,12 +623,12 @@ export function StatusPagesAdminPage() {
                       );
                     }}
                     placeholder="Acme Cloud Status"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]"
                   />
                 </label>
 
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">
                     Public URL slug
                   </span>
                   <input
@@ -647,7 +647,7 @@ export function StatusPagesAdminPage() {
                       )
                     }
                     placeholder="acme-cloud"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] font-mono-tabular text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]"
                   />
                   <span className="block text-[11px] text-slate-500 font-mono-tabular">
                     /status/{editor.slug || 'your-slug'}
@@ -656,7 +656,7 @@ export function StatusPagesAdminPage() {
               </div>
 
               <label className="block space-y-1.5 text-xs">
-                <span className="font-medium text-slate-700 dark:text-slate-300">Description</span>
+                <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">Description</span>
                 <textarea
                   rows={2}
                   value={editor.description}
@@ -664,13 +664,13 @@ export function StatusPagesAdminPage() {
                     setEditor((prev) => (prev ? { ...prev, description: e.target.value } : prev))
                   }
                   placeholder="Real-time availability for public customer services."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-slate-900 dark:text-white"
+                  className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]"
                 />
               </label>
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">Logo label</span>
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">Logo label</span>
                   <input
                     type="text"
                     value={editor.logoLabel}
@@ -678,12 +678,12 @@ export function StatusPagesAdminPage() {
                       setEditor((prev) => (prev ? { ...prev, logoLabel: e.target.value } : prev))
                     }
                     placeholder="Acme Cloud"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]"
                   />
                 </label>
 
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">
                     Logo URL (optional https://)
                   </span>
                   <input
@@ -693,26 +693,26 @@ export function StatusPagesAdminPage() {
                       setEditor((prev) => (prev ? { ...prev, logoUrl: e.target.value } : prev))
                     }
                     placeholder="https://example.com/logo.png"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]"
                   />
                 </label>
               </div>
 
               <div className="grid sm:grid-cols-3 gap-4">
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">
                     Accent color
                   </span>
                   <div className="flex items-center gap-2">
                     <input
                       type="color"
-                      value={sanitizeHexColor(editor.accentColor, '#6366F1')}
+                      value={sanitizeHexColor(editor.accentColor, '#10B981')}
                       onChange={(e) =>
                         setEditor((prev) =>
                           prev ? { ...prev, accentColor: e.target.value.toUpperCase() } : prev
                         )
                       }
-                      className="w-9 h-9 rounded border border-slate-300 dark:border-slate-700 bg-transparent cursor-pointer"
+                      className="w-9 h-9 rounded border border-[#DDE7E3] dark:border-[#1D2B35] bg-transparent cursor-pointer"
                     />
                     <input
                       type="text"
@@ -722,14 +722,14 @@ export function StatusPagesAdminPage() {
                           prev ? { ...prev, accentColor: e.target.value } : prev
                         )
                       }
-                      placeholder="#6366F1"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] font-mono-tabular text-slate-900 dark:text-white"
+                      placeholder="#10B981"
+                      className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]"
                     />
                   </div>
                 </label>
 
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">
                     Brand tint (optional hex)
                   </span>
                   <input
@@ -740,13 +740,13 @@ export function StatusPagesAdminPage() {
                         prev ? { ...prev, brandBgColor: e.target.value } : prev
                       )
                     }
-                    placeholder="#0D1424"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] font-mono-tabular text-slate-900 dark:text-white"
+                    placeholder="#0B1218"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]"
                   />
                 </label>
 
                 <label className="space-y-1.5 text-xs">
-                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                  <span className="font-medium text-[#10241D] dark:text-[#CBD5E1]">
                     Default theme
                   </span>
                   <select
@@ -758,7 +758,7 @@ export function StatusPagesAdminPage() {
                           : prev
                       )
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-slate-900 dark:text-white"
+                    className="w-full px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]"
                   >
                     <option value="dark">Dark</option>
                     <option value="light">Light</option>
@@ -767,7 +767,7 @@ export function StatusPagesAdminPage() {
                 </label>
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs text-[#10241D] dark:text-[#CBD5E1] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editor.isPublic}
@@ -780,10 +780,10 @@ export function StatusPagesAdminPage() {
               </label>
 
               {/* Public Services Selection & Ordering */}
-              <div className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <div className="space-y-3 pt-4 border-t border-[#DDE7E3] dark:border-[#1D2B35]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    <h4 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">
                       Public Services & Groups
                     </h4>
                     <p className="text-[11px] text-slate-500">
@@ -816,7 +816,7 @@ export function StatusPagesAdminPage() {
                             : prev
                         );
                       }}
-                      className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] text-xs text-slate-900 dark:text-white"
+                      className="px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] text-xs text-[#10241D] dark:text-[#F8FAFC]"
                     >
                       <option value="">+ Add monitor…</option>
                       {availableMonitorsToAdd.map((m) => (
@@ -839,14 +839,14 @@ export function StatusPagesAdminPage() {
                     {editor.components.map((comp, idx) => (
                       <div
                         key={comp.monitor_id}
-                        className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080D17]/60 p-3 space-y-2.5"
+                        className="rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#080D12]/70 p-3 space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                          <span className="text-xs font-medium text-[#10241D] dark:text-[#CBD5E1]">
                             {idx + 1}. {comp.monitorName}
                           </span>
                           <div className="flex items-center gap-1.5">
-                            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400 mr-2 cursor-pointer">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#52645D] dark:text-[#94A3B8] mr-2 cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={comp.is_visible}
@@ -866,7 +866,7 @@ export function StatusPagesAdminPage() {
                               disabled={idx === 0}
                               onClick={() => moveComponent(idx, -1)}
                               aria-label="Move service up"
-                              className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-30 cursor-pointer"
+                              className="p-1 rounded border border-[#DDE7E3] dark:border-[#1D2B35] text-slate-500 disabled:opacity-30 cursor-pointer"
                             >
                               <ArrowUp className="w-3 h-3" />
                             </button>
@@ -875,7 +875,7 @@ export function StatusPagesAdminPage() {
                               disabled={idx === editor.components.length - 1}
                               onClick={() => moveComponent(idx, 1)}
                               aria-label="Move service down"
-                              className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 disabled:opacity-30 cursor-pointer"
+                              className="p-1 rounded border border-[#DDE7E3] dark:border-[#1D2B35] text-slate-500 disabled:opacity-30 cursor-pointer"
                             >
                               <ArrowDown className="w-3 h-3" />
                             </button>
@@ -892,7 +892,7 @@ export function StatusPagesAdminPage() {
                                 )
                               }
                               aria-label="Remove service"
-                              className="p-1 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-500 cursor-pointer"
+                              className="p-1 rounded border border-[#DDE7E3] dark:border-[#1D2B35] text-slate-500 hover:text-red-500 cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -912,7 +912,7 @@ export function StatusPagesAdminPage() {
                               })
                             }
                             placeholder="Public display name"
-                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111C30] text-xs text-slate-900 dark:text-white"
+                            className="px-2.5 py-1.5 rounded border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] text-xs text-[#10241D] dark:text-[#F8FAFC]"
                           />
                           <input
                             type="text"
@@ -926,7 +926,7 @@ export function StatusPagesAdminPage() {
                               })
                             }
                             placeholder="Group name"
-                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111C30] text-xs text-slate-900 dark:text-white"
+                            className="px-2.5 py-1.5 rounded border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] text-xs text-[#10241D] dark:text-[#F8FAFC]"
                           />
                           <input
                             type="text"
@@ -940,7 +940,7 @@ export function StatusPagesAdminPage() {
                               })
                             }
                             placeholder="Short public description"
-                            className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#111C30] text-xs text-slate-900 dark:text-white"
+                            className="px-2.5 py-1.5 rounded border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] text-xs text-[#10241D] dark:text-[#F8FAFC]"
                           />
                         </div>
                       </div>
@@ -950,18 +950,18 @@ export function StatusPagesAdminPage() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
+            <div className="px-6 py-4 border-t border-[#DDE7E3] dark:border-[#1D2B35] flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setEditor(null)}
-                className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={saveMutation.isPending}
-                className="px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
+                className="px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
               >
                 {saveMutation.isPending
                   ? 'Saving…'
@@ -982,15 +982,15 @@ export function StatusPagesAdminPage() {
           aria-modal="true"
           aria-label="Status page preview"
         >
-          <div className="w-full max-w-5xl h-[90vh] flex flex-col rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#080D17] overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424] flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+          <div className="w-full max-w-5xl h-[90vh] flex flex-col rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#080D12] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] truncate">
                 Preview: /status/{previewPayload.slug}
               </span>
               <button
                 type="button"
                 onClick={() => setPreviewPayload(null)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" aria-hidden="true" />
                 Close preview

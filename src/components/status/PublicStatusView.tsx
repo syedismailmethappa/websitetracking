@@ -44,14 +44,14 @@ function ComponentStatusLabel({ status }: { status: PublicComponentStatus }) {
       );
     case 'maintenance':
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-700 dark:text-[#22D3EE] whitespace-nowrap shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-cyan-700 dark:text-[#38BDF8] whitespace-nowrap shrink-0">
           <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
           Maintenance
         </span>
       );
     default:
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#52645D] dark:text-[#94A3B8] whitespace-nowrap shrink-0">
           <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
           Insufficient Data
         </span>
@@ -77,7 +77,7 @@ export function PublicStatusView({
   const [range, setRange] = useState<'30d' | '90d'>('90d');
   const [logoError, setLogoError] = useState(false);
 
-  const safeAccent = sanitizeHexColor(payload.accentColor, '#6366F1');
+  const safeAccent = sanitizeHexColor(payload.accentColor, '#10B981');
   const safeLogoUrl = sanitizeLogoUrl(payload.logoUrl);
   const overall = getOverallStatusMeta(payload.overallStatus);
 
@@ -88,7 +88,7 @@ export function PublicStatusView({
       ? 'border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-900 dark:text-amber-200'
       : overall.tone === 'partial' || overall.tone === 'major'
       ? 'border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-900 dark:text-red-200'
-      : 'border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200';
+      : 'border-[#DDE7E3] dark:border-[#1D2B35] bg-slate-100 dark:bg-slate-800/70 text-slate-800 dark:text-slate-200';
 
   const BannerIcon =
     overall.tone === 'operational'
@@ -114,8 +114,8 @@ export function PublicStatusView({
   }, [payload.components]);
 
   return (
-    <div className="min-h-full bg-slate-50 dark:bg-[#080D17] text-slate-900 dark:text-slate-100">
-      <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424]">
+    <div className="min-h-full bg-[#F4F7F6] dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]">
+      <header className="border-b border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218]">
         <div className="max-w-4xl mx-auto px-5 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             {safeLogoUrl && !logoError ? (
@@ -139,7 +139,7 @@ export function PublicStatusView({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label="Toggle color theme"
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-[#52645D] dark:text-[#94A3B8] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors cursor-pointer"
               >
                 {currentTheme === 'dark' ? (
                   <Sun className="w-4 h-4" aria-hidden="true" />
@@ -165,11 +165,11 @@ export function PublicStatusView({
         <div className="space-y-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="space-y-1">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-[#10241D] dark:text-[#F8FAFC]">
                 {payload.title}
               </h1>
               {payload.description && (
-                <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
+                <p className="text-sm text-[#52645D] dark:text-[#94A3B8] max-w-2xl">
                   {payload.description}
                 </p>
               )}
@@ -194,11 +194,11 @@ export function PublicStatusView({
         {/* Service Components */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            <h2 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
               Service Availability
             </h2>
             <div
-              className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800"
+              className="flex items-center gap-1 p-0.5 rounded-lg bg-[#DDE7E3]/70 dark:bg-[#17232D]"
               role="group"
               aria-label="Uptime history range"
             >
@@ -207,8 +207,8 @@ export function PublicStatusView({
                 onClick={() => setRange('30d')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                   range === '30d'
-                    ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#111A22] text-[#10241D] dark:text-[#F8FAFC] shadow-xs'
+                    : 'text-[#52645D] dark:text-[#94A3B8]'
                 }`}
               >
                 30 days
@@ -218,8 +218,8 @@ export function PublicStatusView({
                 onClick={() => setRange('90d')}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
                   range === '90d'
-                    ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#111A22] text-[#10241D] dark:text-[#F8FAFC] shadow-xs'
+                    : 'text-[#52645D] dark:text-[#94A3B8]'
                 }`}
               >
                 90 days
@@ -228,7 +228,7 @@ export function PublicStatusView({
           </div>
 
           {grouped.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center text-sm text-slate-500">
+            <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-8 text-center text-sm text-slate-500">
               No public services have been added to this status page yet.
             </div>
           ) : (
@@ -236,9 +236,9 @@ export function PublicStatusView({
               {grouped.map((group) => (
                 <div
                   key={group.groupName}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] divide-y divide-slate-200 dark:divide-slate-800"
+                  className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] divide-y divide-[#DDE7E3] dark:divide-[#1D2B35]"
                 >
-                  <div className="px-5 py-3 flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <div className="px-5 py-3 flex items-center justify-between text-xs font-semibold text-[#52645D] dark:text-[#94A3B8]">
                     <span>{group.groupName}</span>
                     <span className="font-normal text-slate-500">
                       {range === '30d' ? '30-day window' : '90-day window'}
@@ -261,7 +261,7 @@ export function PublicStatusView({
                       <div key={comp.id} className="p-5 space-y-3">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-900 dark:text-white">
+                            <p className="text-sm font-medium text-[#10241D] dark:text-[#F8FAFC]">
                               {comp.name}
                             </p>
                             {comp.description && (
@@ -331,7 +331,7 @@ export function PublicStatusView({
 
         {/* Active Incidents */}
         <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Active Incidents
           </h2>
           {payload.activeIncidents.length === 0 ? (
@@ -341,21 +341,21 @@ export function PublicStatusView({
               {payload.activeIncidents.map((inc) => (
                 <div
                   key={inc.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 space-y-3"
+                  className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-xs text-slate-500">
                         {inc.componentName} · <span className="capitalize">{inc.severity}</span>
                       </p>
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white mt-0.5">
+                      <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC] mt-0.5">
                         {inc.title}
                       </h3>
                     </div>
                     <IncidentStatusText status={inc.status} />
                   </div>
                   {inc.summary && (
-                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    <p className="text-xs text-[#52645D] dark:text-[#94A3B8] leading-relaxed">
                       {inc.summary}
                     </p>
                   )}
@@ -363,9 +363,9 @@ export function PublicStatusView({
                     Started {formatIST(inc.startedAt)}
                   </p>
                   {inc.updates.length > 0 && (
-                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <div className="pt-3 border-t border-[#DDE7E3]/70 dark:border-[#1D2B35] space-y-2.5">
                       {inc.updates.map((upd) => (
-                        <div key={upd.id} className="text-xs text-slate-700 dark:text-slate-300">
+                        <div key={upd.id} className="text-xs text-[#10241D] dark:text-[#CBD5E1]">
                           <span className="font-semibold capitalize">{upd.status}:</span>{' '}
                           {upd.message}
                           <span className="block text-[11px] font-mono-tabular text-slate-400 mt-0.5">
@@ -383,7 +383,7 @@ export function PublicStatusView({
 
         {/* Scheduled Maintenance */}
         <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Scheduled Maintenance
           </h2>
           {payload.maintenanceWindows.length === 0 ? (
@@ -393,7 +393,7 @@ export function PublicStatusView({
               {payload.maintenanceWindows.map((mw) => (
                 <div
                   key={mw.id}
-                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 flex items-start gap-3"
+                  className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5 flex items-start gap-3"
                 >
                   <Calendar
                     className="w-4 h-4 shrink-0 mt-0.5"
@@ -402,13 +402,13 @@ export function PublicStatusView({
                   />
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">
                         {mw.title}
                       </h3>
                       <span className="text-[11px] text-slate-500 capitalize">· {mw.status}</span>
                     </div>
                     {mw.description && (
-                      <p className="text-xs text-slate-600 dark:text-slate-400">{mw.description}</p>
+                      <p className="text-xs text-[#52645D] dark:text-[#94A3B8]">{mw.description}</p>
                     )}
                     <p className="text-[11px] font-mono-tabular text-slate-500">
                       {formatIST(mw.startsAt)} — {formatIST(mw.endsAt)}
@@ -422,23 +422,23 @@ export function PublicStatusView({
 
         {/* Resolved Incident History */}
         <section className="space-y-3">
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Recent Incident History
           </h2>
           {payload.resolvedIncidents.length === 0 ? (
             <p className="text-sm text-slate-500">No resolved public incidents in recent history.</p>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+            <div className="divide-y divide-[#DDE7E3] dark:divide-[#1D2B35] border-y border-[#DDE7E3] dark:border-[#1D2B35]">
               {payload.resolvedIncidents.map((inc) => (
                 <div key={inc.id} className="py-4 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-slate-900 dark:text-white">
+                    <p className="text-sm font-medium text-[#10241D] dark:text-[#F8FAFC]">
                       {inc.componentName} — {inc.title}
                     </p>
                     <IncidentStatusText status={inc.status} />
                   </div>
                   {inc.summary && (
-                    <p className="text-xs text-slate-600 dark:text-slate-400">{inc.summary}</p>
+                    <p className="text-xs text-[#52645D] dark:text-[#94A3B8]">{inc.summary}</p>
                   )}
                   <p className="text-[11px] font-mono-tabular text-slate-500">
                     Resolved {formatIST(inc.resolvedAt)} · Duration{' '}

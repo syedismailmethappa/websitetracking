@@ -111,10 +111,10 @@ export function MonitorActionMenu({
           e.stopPropagation();
           setOpen((prev) => !prev);
         }}
-        className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-[#DDE7E3] dark:border-[#1D2B35] text-[#52645D] dark:text-[#94A3B8] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] hover:text-slate-900 dark:hover:text-white cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-[#10B981]"
       >
         {isRunning || isTogglingPause ? (
-          <Loader2 className="w-4 h-4 animate-spin text-indigo-500" aria-hidden="true" />
+          <Loader2 className="w-4 h-4 animate-spin text-[#10B981]" aria-hidden="true" />
         ) : (
           <MoreVertical className="w-4 h-4" aria-hidden="true" />
         )}
@@ -132,7 +132,7 @@ export function MonitorActionMenu({
             left: coords.left,
             transform: coords.openUp ? 'translateY(-100%)' : 'none',
           }}
-          className="z-[70] w-52 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111C30] shadow-xl py-1.5 text-xs"
+          className="z-[70] w-52 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] shadow-xl py-1.5 text-xs"
         >
           <button
             type="button"
@@ -143,12 +143,12 @@ export function MonitorActionMenu({
               setOpen(false);
               onRunCheck(monitor);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             {isRunning ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
             ) : (
-              <Play className="w-3.5 h-3.5 shrink-0 text-indigo-500" aria-hidden="true" />
+              <Play className="w-3.5 h-3.5 shrink-0 text-[#10B981]" aria-hidden="true" />
             )}
             <span>{isRunning ? 'Running Check...' : 'Run Check'}</span>
           </button>
@@ -162,7 +162,7 @@ export function MonitorActionMenu({
               setOpen(false);
               onEdit(monitor);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             <Pencil className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <span>Edit Monitor</span>
@@ -177,7 +177,7 @@ export function MonitorActionMenu({
               setOpen(false);
               onTogglePause(monitor);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
           >
             {paused ? (
               <>
@@ -199,13 +199,13 @@ export function MonitorActionMenu({
               setOpen(false);
               onViewHistory(monitor);
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer transition-colors"
           >
             <History className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <span>View Check History</span>
           </button>
 
-          <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+          <div className="my-1 border-t border-[#DDE7E3] dark:border-[#1D2B35]" />
 
           <button
             type="button"

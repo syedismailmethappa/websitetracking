@@ -39,7 +39,7 @@ export function DeleteMonitorModal({
       aria-labelledby="delete-monitor-title"
     >
       <div
-        className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-6 space-y-4"
+        className="w-full max-w-md rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-6 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -48,7 +48,7 @@ export function DeleteMonitorModal({
               <Trash2 className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
-              <h3 id="delete-monitor-title" className="text-base font-semibold text-slate-900 dark:text-white">
+              <h3 id="delete-monitor-title" className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
                 Delete monitor?
               </h3>
               <p className="text-xs text-slate-500">This action cannot be undone.</p>
@@ -65,14 +65,14 @@ export function DeleteMonitorModal({
           </button>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1424] p-3 text-xs space-y-1">
-          <p className="font-medium text-slate-900 dark:text-white">{monitor.name}</p>
+        <div className="rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#0B1218] p-3 text-xs space-y-1">
+          <p className="font-medium text-[#10241D] dark:text-[#F8FAFC]">{monitor.name}</p>
           <p className="font-mono-tabular text-[11px] text-slate-500 break-all">
             {monitor.method} {monitor.url}
           </p>
         </div>
 
-        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#52645D] dark:text-[#94A3B8] leading-relaxed">
           Deleting this {monitor.type === 'website' ? 'website' : 'API'} monitor stops scheduled checks, removes it from status pages, and frees one monitor slot in your workspace plan. Historical report runs are preserved.
         </p>
 
@@ -91,7 +91,7 @@ export function DeleteMonitorModal({
             type="button"
             onClick={onClose}
             disabled={isDeleting}
-            className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            className="px-4 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50"
           >
             Cancel
           </button>

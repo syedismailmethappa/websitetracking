@@ -450,7 +450,7 @@ export function NotificationsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Notifications</h2>
+          <h2 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">Notifications</h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Downtime, recovery, slow response, SSL expiry, and domain expiry alerts with cooldown deduplication.
           </p>
@@ -461,7 +461,7 @@ export function NotificationsPage() {
               type="button"
               onClick={refreshAll}
               disabled={statusQuery.isFetching || notificationsQuery.isFetching}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${
@@ -476,7 +476,7 @@ export function NotificationsPage() {
             type="button"
             onClick={handleMarkAllRead}
             disabled={isLive && markAllMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50"
           >
             <Check className="w-3.5 h-3.5" aria-hidden="true" />
             Mark all read
@@ -561,11 +561,11 @@ export function NotificationsPage() {
           Array.from({ length: 3 }).map((_, idx) => (
             <div
               key={idx}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4 space-y-3"
+              className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4 space-y-3"
             >
-              <div className="h-4 w-40 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
-              <div className="h-3 w-full rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
-              <div className="h-8 w-full rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
+              <div className="h-4 w-40 rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
+              <div className="h-3 w-full rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
+              <div className="h-8 w-full rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
             </div>
           ))
         ) : (
@@ -585,11 +585,11 @@ export function NotificationsPage() {
             return (
               <div
                 key={ch.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4 flex flex-col gap-3"
+                className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4 flex flex-col gap-3"
               >
                 <div className="space-y-1">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-white">{ch.name}</p>
+                    <p className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">{ch.name}</p>
                     <span
                       className={`text-[11px] font-medium shrink-0 ${
                         ch.configured && ch.enabled
@@ -614,7 +614,7 @@ export function NotificationsPage() {
                   disabled={disabled}
                   title={buttonTitle}
                   onClick={() => triggerTest(ch)}
-                  className="mt-auto inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                  className="mt-auto inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
                 >
                   {isTesting ? (
                     <>
@@ -635,12 +635,12 @@ export function NotificationsPage() {
       </div>
 
       {/* Scheduled Telegram Reports & AI Incident Analysis */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4 sm:p-5 space-y-4">
+      <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
-              <CalendarClock className="w-4 h-4 text-indigo-600 dark:text-[#22D3EE]" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              <CalendarClock className="w-4 h-4 text-[#047857] dark:text-[#10B981]" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">
                 Scheduled Reports & AI Incident Analysis
               </h3>
             </div>
@@ -662,30 +662,30 @@ export function NotificationsPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
-            <span className="text-slate-700 dark:text-slate-200 font-medium">Daily Telegram report</span>
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] px-3 py-2.5 cursor-pointer">
+            <span className="text-[#10241D] dark:text-[#E2E8F0] font-medium">Daily Telegram report</span>
             <input
               type="checkbox"
               checked={reportDraft.dailyReportEnabled}
               disabled={!isLive || !canManageReports}
               onChange={(e) => setReportDraft((prev) => ({ ...prev, dailyReportEnabled: e.target.checked }))}
-              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+              className="accent-[#10B981] w-4 h-4 disabled:opacity-50"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
-            <span className="text-slate-700 dark:text-slate-200 font-medium">Weekly Telegram report</span>
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] px-3 py-2.5 cursor-pointer">
+            <span className="text-[#10241D] dark:text-[#E2E8F0] font-medium">Weekly Telegram report</span>
             <input
               type="checkbox"
               checked={reportDraft.weeklyReportEnabled}
               disabled={!isLive || !canManageReports}
               onChange={(e) => setReportDraft((prev) => ({ ...prev, weeklyReportEnabled: e.target.checked }))}
-              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+              className="accent-[#10B981] w-4 h-4 disabled:opacity-50"
             />
           </label>
 
-          <label className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 cursor-pointer">
-            <span className="text-slate-700 dark:text-slate-200 font-medium">AI incident analysis</span>
+          <label className="flex items-center justify-between gap-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] px-3 py-2.5 cursor-pointer">
+            <span className="text-[#10241D] dark:text-[#E2E8F0] font-medium">AI incident analysis</span>
             <input
               type="checkbox"
               checked={reportDraft.aiIncidentAnalysisEnabled}
@@ -693,7 +693,7 @@ export function NotificationsPage() {
               onChange={(e) =>
                 setReportDraft((prev) => ({ ...prev, aiIncidentAnalysisEnabled: e.target.checked }))
               }
-              className="accent-[#6366F1] w-4 h-4 disabled:opacity-50"
+              className="accent-[#10B981] w-4 h-4 disabled:opacity-50"
             />
           </label>
         </div>
@@ -709,7 +709,7 @@ export function NotificationsPage() {
               value={reportDraft.reportTime}
               disabled={!isLive || !canManageReports}
               onChange={(e) => setReportDraft((prev) => ({ ...prev, reportTime: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+              className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-transparent px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] disabled:opacity-50"
             />
           </div>
 
@@ -722,7 +722,7 @@ export function NotificationsPage() {
               value={reportDraft.timezone}
               disabled={!isLive || !canManageReports}
               onChange={(e) => setReportDraft((prev) => ({ ...prev, timezone: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+              className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] disabled:opacity-50"
             >
               {TIMEZONE_OPTIONS.map((tz) => (
                 <option key={tz} value={tz}>
@@ -741,7 +741,7 @@ export function NotificationsPage() {
               value={reportDraft.weeklyDay}
               disabled={!isLive || !canManageReports}
               onChange={(e) => setReportDraft((prev) => ({ ...prev, weeklyDay: Number(e.target.value) }))}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-white disabled:opacity-50"
+              className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] disabled:opacity-50"
             >
               {WEEKDAY_OPTIONS.map((day) => (
                 <option key={day.value} value={day.value}>
@@ -765,7 +765,7 @@ export function NotificationsPage() {
               type="button"
               disabled={!isLive || !canManageReports || !telegramConfiguredForReports || testingReport !== null}
               onClick={() => handleSendTestReport('daily')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {testingReport === 'daily' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               Test Daily
@@ -774,7 +774,7 @@ export function NotificationsPage() {
               type="button"
               disabled={!isLive || !canManageReports || !telegramConfiguredForReports || testingReport !== null}
               onClick={() => handleSendTestReport('weekly')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {testingReport === 'weekly' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               Test Weekly
@@ -783,7 +783,7 @@ export function NotificationsPage() {
               type="button"
               disabled={!isLive || !canManageReports || saveReportSettingsMutation.isPending}
               onClick={handleSaveReportSettings}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {saveReportSettingsMutation.isPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Save Settings
@@ -792,9 +792,9 @@ export function NotificationsPage() {
         </div>
 
         {isLive && recentReports.length > 0 && (
-          <div className="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
+          <div className="border-t border-[#DDE7E3]/70 dark:border-[#1D2B35] pt-3 space-y-2">
             <p className="text-[11px] font-medium text-slate-500">Recent report runs</p>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+            <div className="divide-y divide-[#DDE7E3]/60 dark:divide-[#1D2B35]/70">
               {recentReports.slice(0, 5).map((run) => (
                 <div key={run.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -822,7 +822,7 @@ export function NotificationsPage() {
 
       {/* Delivery Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
+        <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-lg bg-[#DDE7E3]/70 dark:bg-[#17232D]">
           {(['all', 'telegram', 'in_app', 'email'] as const).map((ch) => (
             <button
               key={ch}
@@ -830,8 +830,8 @@ export function NotificationsPage() {
               onClick={() => setChannelFilter(ch)}
               className={`px-2.5 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                 channelFilter === ch
-                  ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-[#111A22] text-[#10241D] dark:text-[#F8FAFC] shadow-xs'
+                  : 'text-[#52645D] dark:text-[#94A3B8]'
               }`}
             >
               {ch === 'all' ? 'All Channels' : getChannelLabel(ch)}
@@ -839,7 +839,7 @@ export function NotificationsPage() {
           ))}
         </div>
 
-        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800">
+        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#DDE7E3]/70 dark:bg-[#17232D]">
           {(['all', 'sent', 'pending', 'failed'] as const).map((st) => (
             <button
               key={st}
@@ -847,8 +847,8 @@ export function NotificationsPage() {
               onClick={() => setDeliveryFilter(st)}
               className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors ${
                 deliveryFilter === st
-                  ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-[#111A22] text-[#10241D] dark:text-[#F8FAFC] shadow-xs'
+                  : 'text-[#52645D] dark:text-[#94A3B8]'
               }`}
             >
               {st}
@@ -858,12 +858,12 @@ export function NotificationsPage() {
       </div>
 
       {/* Notification History */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] divide-y divide-slate-100 dark:divide-slate-800">
+      <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] divide-y divide-[#DDE7E3]/70 dark:divide-[#1D2B35]">
         {isLive && notificationsQuery.isLoading ? (
           Array.from({ length: 3 }).map((_, idx) => (
             <div key={idx} className="p-4 space-y-2">
-              <div className="h-4 w-56 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
-              <div className="h-3 w-full max-w-lg rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
+              <div className="h-4 w-56 rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
+              <div className="h-3 w-full max-w-lg rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
             </div>
           ))
         ) : visibleItems.length === 0 ? (
@@ -881,7 +881,7 @@ export function NotificationsPage() {
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <Bell
                     className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      n.read ? 'text-slate-400' : 'text-indigo-600 dark:text-[#22D3EE]'
+                      n.read ? 'text-slate-400' : 'text-[#047857] dark:text-[#10B981]'
                     }`}
                     aria-hidden="true"
                   />
@@ -889,7 +889,7 @@ export function NotificationsPage() {
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <p
                         className={`text-xs font-medium ${
-                          n.read ? 'text-slate-600 dark:text-slate-300' : 'text-slate-900 dark:text-white'
+                          n.read ? 'text-[#52645D] dark:text-[#94A3B8]' : 'text-[#10241D] dark:text-[#F8FAFC]'
                         }`}
                       >
                         {n.title}
@@ -926,7 +926,7 @@ export function NotificationsPage() {
                         : `Retry delivery via ${getChannelLabel(n.channel)}`
                     }
                     onClick={() => handleRetry(n)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                   >
                     {isRetrying ? (
                       <>

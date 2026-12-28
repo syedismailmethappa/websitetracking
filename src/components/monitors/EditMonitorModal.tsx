@@ -133,12 +133,12 @@ export function EditMonitorModal({
       aria-labelledby="edit-monitor-title"
     >
       <div
-        className="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] max-h-[90vh] overflow-y-auto p-6"
+        className="w-full max-w-xl rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] max-h-[90vh] overflow-y-auto p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 mb-4">
           <div className="min-w-0">
-            <h3 id="edit-monitor-title" className="text-base font-semibold text-slate-900 dark:text-white">
+            <h3 id="edit-monitor-title" className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
               Edit {monitor.type === 'website' ? 'Website' : 'API'} Monitor
             </h3>
             <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -171,7 +171,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-name"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Monitor name
               </label>
@@ -181,7 +181,7 @@ export function EditMonitorModal({
                 maxLength={140}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.name && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.name}</p>
@@ -191,7 +191,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-method"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 HTTP method
               </label>
@@ -199,7 +199,7 @@ export function EditMonitorModal({
                 id="edit-monitor-method"
                 value={method}
                 onChange={(e) => setMethod(e.target.value as HttpMethod)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               >
                 <option value="GET">GET</option>
                 <option value="HEAD">HEAD</option>
@@ -213,7 +213,7 @@ export function EditMonitorModal({
           <div>
             <label
               htmlFor="edit-monitor-url"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+              className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
             >
               {monitor.type === 'website' ? 'Website URL (http / https)' : 'API URL (http / https)'}
             </label>
@@ -223,7 +223,7 @@ export function EditMonitorModal({
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
             />
             {fieldErrors.url ? (
               <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.url}</p>
@@ -255,7 +255,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-interval"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Check interval
               </label>
@@ -263,7 +263,7 @@ export function EditMonitorModal({
                 id="edit-monitor-interval"
                 value={intervalMinutes}
                 onChange={(e) => setIntervalMinutes(Number(e.target.value) as CheckIntervalMinutes)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               >
                 {VALID_INTERVALS.map((m) => (
                   <option key={m} value={m}>
@@ -279,7 +279,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-timeout"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Timeout (s)
               </label>
@@ -290,7 +290,7 @@ export function EditMonitorModal({
                 max={30}
                 value={timeoutSeconds}
                 onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.timeout_seconds && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.timeout_seconds}</p>
@@ -300,7 +300,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-retry"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Retry threshold
               </label>
@@ -311,7 +311,7 @@ export function EditMonitorModal({
                 max={5}
                 value={retryThreshold}
                 onChange={(e) => setRetryThreshold(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.retry_threshold && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.retry_threshold}</p>
@@ -321,7 +321,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-slow"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Slow threshold (ms)
               </label>
@@ -333,7 +333,7 @@ export function EditMonitorModal({
                 step={50}
                 value={responseThresholdMs}
                 onChange={(e) => setResponseThresholdMs(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.response_threshold_ms && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -347,7 +347,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-codes"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Expected HTTP status codes
               </label>
@@ -356,7 +356,7 @@ export function EditMonitorModal({
                 value={expectedCodesInput}
                 onChange={(e) => setExpectedCodesInput(e.target.value)}
                 placeholder="200, 204"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.expected_status_codes && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -368,7 +368,7 @@ export function EditMonitorModal({
             <div>
               <label
                 htmlFor="edit-monitor-tags"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1"
               >
                 Tags (comma separated)
               </label>
@@ -377,7 +377,7 @@ export function EditMonitorModal({
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
                 placeholder="production, billing"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
               />
               {fieldErrors.tags && (
                 <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.tags}</p>
@@ -386,8 +386,8 @@ export function EditMonitorModal({
           </div>
 
           {monitor.type === 'api' && isLive && (
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <div className="pt-3 border-t border-[#DDE7E3] dark:border-[#1D2B35] space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#10241D] dark:text-[#CBD5E1]">
                 <Lock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
                 <span>
                   {monitor.hasCredential
@@ -408,7 +408,7 @@ export function EditMonitorModal({
                     value={credentialHeader}
                     onChange={(e) => setCredentialHeader(e.target.value)}
                     placeholder="Authorization"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
                 <div>
@@ -425,26 +425,26 @@ export function EditMonitorModal({
                     value={credentialValue}
                     onChange={(e) => setCredentialValue(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
               </div>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#DDE7E3] dark:border-[#1D2B35]">
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!isLive || isSaving}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSaving ? (
                 <>

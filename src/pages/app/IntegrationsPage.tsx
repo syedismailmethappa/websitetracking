@@ -38,7 +38,7 @@ export function IntegrationsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Integrations & Secret Configuration</h2>
+        <h2 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">Integrations & Secret Configuration</h2>
         <p className="text-xs text-slate-500 mt-0.5">
           All credentials and OAuth tokens are configured exclusively via server environment variables — never entered in browser forms.
         </p>
@@ -48,16 +48,16 @@ export function IntegrationsPage() {
         {items.map((item) => {
           const Icon = item.icon;
           return (
-            <div key={item.name} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 space-y-3">
+            <div key={item.name} className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5 space-y-3">
               <div className="flex items-start justify-between gap-3">
-                <Icon className="w-5 h-5 text-indigo-600 dark:text-[#22D3EE]" aria-hidden="true" />
+                <Icon className="w-5 h-5 text-[#047857] dark:text-[#10B981]" aria-hidden="true" />
                 <span className={`text-xs font-medium ${item.configured ? 'text-emerald-600 dark:text-[#22C55E]' : 'text-slate-500'}`}>
                   {item.configured ? 'Connected' : 'Not configured'}
                 </span>
               </div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{item.name}</h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">{item.desc}</p>
-              <p className="text-[11px] font-mono-tabular text-slate-500 border-t border-slate-100 dark:border-slate-800 pt-3">
+              <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">{item.name}</h3>
+              <p className="text-xs text-[#52645D] dark:text-[#94A3B8]">{item.desc}</p>
+              <p className="text-[11px] font-mono-tabular text-slate-500 border-t border-[#DDE7E3]/70 dark:border-[#1D2B35] pt-3">
                 Env vars: {item.envVars}
               </p>
             </div>

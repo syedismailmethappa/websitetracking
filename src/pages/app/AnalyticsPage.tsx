@@ -63,7 +63,7 @@ export function AnalyticsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Analytics & Percentiles
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -72,7 +72,7 @@ export function AnalyticsPage() {
         </div>
         <Link
           to="/app/reports"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors whitespace-nowrap"
         >
           <FileDown className="w-3.5 h-3.5" aria-hidden="true" />
           Download PDF / CSV
@@ -94,15 +94,15 @@ export function AnalyticsPage() {
 
       {isLive && analyticsQuery.data && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4">
+          <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4">
             <p className="text-xs text-slate-500">Checks (30d)</p>
-            <p className="text-xl font-semibold font-mono-tabular text-slate-900 dark:text-white mt-1">
+            <p className="text-xl font-semibold font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] mt-1">
               {analyticsQuery.data.total_checks_30d}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4">
+          <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4">
             <p className="text-xs text-slate-500">Avg / p95 latency</p>
-            <p className="text-xl font-semibold font-mono-tabular text-slate-900 dark:text-white mt-1">
+            <p className="text-xl font-semibold font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] mt-1">
               {analyticsQuery.data.average_response_ms !== null
                 ? `${Math.round(analyticsQuery.data.average_response_ms)} ms`
                 : 'N/A'}
@@ -114,23 +114,23 @@ export function AnalyticsPage() {
                 : 'N/A'}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4">
+          <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4">
             <p className="text-xs text-slate-500">Active incidents</p>
-            <p className="text-xl font-semibold font-mono-tabular text-slate-900 dark:text-white mt-1">
+            <p className="text-xl font-semibold font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] mt-1">
               {analyticsQuery.data.active_incidents}
             </p>
           </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-4">
+          <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-4">
             <p className="text-xs text-slate-500">Expiring SSL (≤14d)</p>
-            <p className="text-xl font-semibold font-mono-tabular text-slate-900 dark:text-white mt-1">
+            <p className="text-xl font-semibold font-mono-tabular text-[#10241D] dark:text-[#F8FAFC] mt-1">
               {analyticsQuery.data.expiring_ssl}
             </p>
           </div>
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5">
-        <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-1">
+      <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5">
+        <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC] mb-1">
           Response Latency Percentiles (p50 / p95 / p99)
         </h3>
         <p className="text-xs text-slate-500 mb-5">
@@ -149,9 +149,9 @@ export function AnalyticsPage() {
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.14)" vertical={false} />
                 <XAxis dataKey="name" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} unit="ms" />
-                <Tooltip contentStyle={{ backgroundColor: '#0D1424', borderColor: '#1E293B', borderRadius: 8, fontSize: 12, color: '#F1F5F9' }} />
-                <Bar dataKey="p50" name="p50" fill="#22D3EE" radius={[3, 3, 0, 0]} />
-                <Bar dataKey="p95" name="p95" fill="#6366F1" radius={[3, 3, 0, 0]} />
+                <Tooltip contentStyle={{ backgroundColor: '#0B1218', borderColor: '#1D2B35', borderRadius: 8, fontSize: 12, color: '#F1F5F9' }} />
+                <Bar dataKey="p50" name="p50" fill="#38BDF8" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="p95" name="p95" fill="#10B981" radius={[3, 3, 0, 0]} />
                 <Bar dataKey="p99" name="p99" fill="#F59E0B" radius={[3, 3, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
@@ -160,23 +160,23 @@ export function AnalyticsPage() {
       </div>
 
       {isLive && statusDist.length > 0 && (
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-5 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+        <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             HTTP Status Code Distribution (30d)
           </h3>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs font-mono-tabular">
             {statusDist.map((item) => (
-              <span key={item.code} className="text-slate-700 dark:text-slate-300">
-                {item.code}: <span className="font-semibold text-slate-900 dark:text-white">{item.count}</span>
+              <span key={item.code} className="text-[#10241D] dark:text-[#CBD5E1]">
+                {item.code}: <span className="font-semibold text-[#10241D] dark:text-[#F8FAFC]">{item.count}</span>
               </span>
             ))}
           </div>
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] overflow-x-auto">
+      <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0D1424]/70 text-slate-500">
+          <thead className="border-b border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#0B1218] text-slate-500">
             <tr>
               <th className="py-3 px-5 font-medium">Service</th>
               <th className="py-3 px-4 font-medium text-right">Uptime 24h</th>
@@ -186,10 +186,10 @@ export function AnalyticsPage() {
               <th className="py-3 px-5 font-medium text-right">Monitoring Coverage</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+          <tbody className="divide-y divide-[#DDE7E3]/60 dark:divide-[#1D2B35]/70">
             {rows.map((m) => (
               <tr key={m.id}>
-                <td className="py-3 px-5 font-medium text-slate-900 dark:text-slate-100">{m.name}</td>
+                <td className="py-3 px-5 font-medium text-[#10241D] dark:text-[#F8FAFC]">{m.name}</td>
                 <td className="py-3 px-4 text-right font-mono-tabular">
                   {m.uptime24h !== null ? `${m.uptime24h.toFixed(2)}%` : 'Unobserved'}
                 </td>
@@ -202,7 +202,7 @@ export function AnalyticsPage() {
                 <td className="py-3 px-4 text-right font-mono-tabular text-slate-500">
                   {m.p95 !== null ? `${Math.round(m.p95)} ms` : '—'}
                 </td>
-                <td className="py-3 px-5 text-right font-mono-tabular text-cyan-700 dark:text-[#22D3EE]">
+                <td className="py-3 px-5 text-right font-mono-tabular text-cyan-700 dark:text-[#38BDF8]">
                   {m.coveragePercent.toFixed(1)}%
                 </td>
               </tr>

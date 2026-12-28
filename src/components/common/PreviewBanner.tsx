@@ -9,14 +9,14 @@ export function PreviewBanner() {
   return (
     <div
       role="status"
-      className="border-b border-amber-500/25 bg-amber-50 dark:bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200"
+      className="border-b border-amber-500/25 bg-amber-50/90 dark:bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 max-w-[1600px] mx-auto">
         <div className="flex items-center gap-2 min-w-0">
-          <Info className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-          <span className="font-medium">Preview Mode</span>
-          <span className="text-amber-800/80 dark:text-amber-200/80">
-            Django API is unreachable in this environment. Viewing demonstration data only — live monitoring and credential management are disabled.
+          <Info className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-[#F59E0B]" aria-hidden="true" />
+          <span className="font-semibold">Preview Mode</span>
+          <span className="text-amber-800/85 dark:text-amber-200/80">
+            Django API is unreachable in this environment. Viewing labeled demonstration data only — live writes and secrets are disabled.
           </span>
         </div>
         <button

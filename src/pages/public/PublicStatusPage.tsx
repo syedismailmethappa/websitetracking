@@ -90,7 +90,7 @@ function buildPreviewPayload(slug?: string): PublicStatusPayload {
     description: DEMO_STATUS_PAGE.description,
     logoLabel: DEMO_STATUS_PAGE.logoLabel,
     logoUrl: '',
-    accentColor: '#6366F1',
+    accentColor: '#10B981',
     brandBgColor: '',
     theme: DEMO_STATUS_PAGE.theme,
     isPublic: true,
@@ -130,10 +130,10 @@ export function PublicStatusPage() {
 
   if (!normalizedSlug) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+      <div className="min-h-screen bg-[#F4F7F6] dark:bg-[#080D12] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-8 text-center space-y-4">
           <BrandMark className="w-8 h-8 mx-auto" />
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h1 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Invalid status page URL
           </h1>
           <p className="text-sm text-slate-500">
@@ -141,7 +141,7 @@ export function PublicStatusPage() {
           </p>
           <Link
             to="/"
-            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors"
           >
             Return home
           </Link>
@@ -165,8 +165,8 @@ export function PublicStatusPage() {
 
   if (query.isLoading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] text-slate-900 dark:text-slate-100">
-        <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424]">
+      <div className="min-h-screen bg-[#F4F7F6] dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]">
+        <header className="border-b border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218]">
           <div className="max-w-4xl mx-auto px-5 h-16 flex items-center gap-2.5">
             <BrandMark className="w-6 h-6 shrink-0" />
             <div className="h-4 w-36 rounded bg-slate-200 dark:bg-slate-800 animate-pulse" />
@@ -193,10 +193,10 @@ export function PublicStatusPage() {
   // Honest 404 for unknown or unpublished status pages (never substitute demo data)
   if (query.data?.status === 404) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
-        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+      <div className="min-h-screen bg-[#F4F7F6] dark:bg-[#080D12] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-8 text-center space-y-4">
           <SearchX className="w-8 h-8 mx-auto text-slate-400" aria-hidden="true" />
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h1 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             Status page not found
           </h1>
           <p className="text-sm text-slate-500">
@@ -204,7 +204,7 @@ export function PublicStatusPage() {
           </p>
           <Link
             to="/"
-            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+            className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors"
           >
             Back to PulseWatch AI
           </Link>
@@ -219,17 +219,17 @@ export function PublicStatusPage() {
     (query.error instanceof Error ? query.error.message : 'Unable to reach the status page service.');
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#080D17] flex items-center justify-center p-6">
-      <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] p-8 text-center space-y-4">
+    <div className="min-h-screen bg-[#F4F7F6] dark:bg-[#080D12] flex items-center justify-center p-6">
+      <div className="max-w-md w-full rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-8 text-center space-y-4">
         <AlertTriangle className="w-8 h-8 mx-auto text-amber-500" aria-hidden="true" />
-        <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
+        <h1 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
           {query.data?.status === 429 ? 'Rate limit reached' : 'Unable to load status page'}
         </h1>
         <p className="text-sm text-slate-500">{errorText}</p>
         <button
           type="button"
           onClick={() => query.refetch()}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
           Try again

@@ -465,7 +465,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC]">
             {defaultType === 'website' ? 'Website Monitors' : 'REST API Monitors'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -482,7 +482,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               type="button"
               onClick={() => void monitorsQuery.refetch()}
               disabled={monitorsQuery.isFetching}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${monitorsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
               Refresh
@@ -497,7 +497,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               setFieldErrors({});
               setCreateOpen(true);
             }}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
             New {defaultType === 'website' ? 'Website' : 'API'} Monitor
@@ -596,11 +596,11 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by name, URL, or tag..."
-            className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] pl-9 pr-3 py-2 text-xs text-[#10241D] dark:text-[#F8FAFC] focus:outline-none focus:ring-2 focus:ring-[#10B981]"
           />
         </div>
 
-        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 overflow-x-auto">
+        <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#DDE7E3]/70 dark:bg-[#17232D] overflow-x-auto">
           {['all', 'online', 'degraded', 'offline', 'pending', 'paused'].map((st) => (
             <button
               key={st}
@@ -608,8 +608,8 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               onClick={() => setStatusFilter(st)}
               className={`px-2.5 py-1.5 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors whitespace-nowrap ${
                 statusFilter === st
-                  ? 'bg-white dark:bg-[#111C30] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-white dark:bg-[#111A22] text-[#10241D] dark:text-[#F8FAFC] shadow-xs'
+                  : 'text-[#52645D] dark:text-[#94A3B8]'
               }`}
             >
               {st}
@@ -619,9 +619,9 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
       </div>
 
       {/* Monitors Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] overflow-x-auto">
+      <div className="rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/70 dark:bg-[#0D1424]/70">
+          <thead className="border-b border-[#DDE7E3] dark:border-[#1D2B35] text-slate-500 bg-[#F4F7F6] dark:bg-[#0B1218]">
             <tr>
               <th className="py-3 px-5 font-medium">Service</th>
               <th className="py-3 px-4 font-medium">Status</th>
@@ -633,12 +633,12 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               <th className="py-3 px-5 font-medium text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+          <tbody className="divide-y divide-[#DDE7E3]/60 dark:divide-[#1D2B35]/70">
             {isLive && monitorsQuery.isLoading ? (
               Array.from({ length: 3 }).map((_, idx) => (
                 <tr key={idx}>
                   <td colSpan={8} className="py-4 px-5">
-                    <div className="h-4 w-full max-w-md rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse" />
+                    <div className="h-4 w-full max-w-md rounded bg-[#DDE7E3]/70 dark:bg-[#17232D] animate-pulse" />
                   </td>
                 </tr>
               ))
@@ -660,10 +660,10 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                     setLastCheckFeedback(null);
                     setSelectedMonitor(mon);
                   }}
-                  className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                  className="hover:bg-[#F4F7F6] dark:hover:bg-[#17232D]/50 cursor-pointer"
                 >
                   <td className="py-3.5 px-5">
-                    <div className="font-medium text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                    <div className="font-medium text-[#10241D] dark:text-[#F8FAFC] flex items-center gap-1.5">
                       <span>{mon.name}</span>
                       {mon.hasCredential && (
                         <Lock className="w-3 h-3 text-slate-400" aria-label="Encrypted credential attached" />
@@ -682,7 +682,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                       <div className="text-[11px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         {mon.tags.length > 0 && <span>{mon.tags.join(' · ')}</span>}
                         {mon.baselineStartedAt && (
-                          <span className="text-indigo-600 dark:text-indigo-400">
+                          <span className="text-[#047857] dark:text-[#10B981]">
                             New baseline {formatISTShort(mon.baselineStartedAt)}
                           </span>
                         )}
@@ -692,16 +692,16 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                   <td className="py-3.5 px-4">
                     <MonitorStatusText status={mon.status} />
                   </td>
-                  <td className="py-3.5 px-4 font-mono-tabular text-slate-600 dark:text-slate-300">
+                  <td className="py-3.5 px-4 font-mono-tabular text-[#52645D] dark:text-[#94A3B8]">
                     {mon.intervalMinutes}m
                   </td>
-                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-[#10241D] dark:text-[#E2E8F0]">
                     {mon.lastStatusCode ?? '—'}
                   </td>
-                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-[#10241D] dark:text-[#E2E8F0]">
                     {mon.uptime7d !== null ? `${mon.uptime7d.toFixed(2)}%` : '—'}
                   </td>
-                  <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-700 dark:text-slate-200">
+                  <td className="py-3.5 px-4 text-right font-mono-tabular text-[#10241D] dark:text-[#E2E8F0]">
                     {mon.avgResponseMs !== null ? `${mon.avgResponseMs} ms` : '—'}
                   </td>
                   <td className="py-3.5 px-4 text-right font-mono-tabular text-slate-500 whitespace-nowrap">
@@ -806,11 +806,11 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
           aria-modal="true"
         >
           <div
-            className="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] max-h-[90vh] overflow-y-auto p-6"
+            className="w-full max-w-xl rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] max-h-[90vh] overflow-y-auto p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              <h3 className="text-base font-semibold text-[#10241D] dark:text-[#F8FAFC]">
                 Create {defaultType === 'website' ? 'Website' : 'API'} Monitor
               </h3>
               <button
@@ -843,7 +843,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
             <form onSubmit={handleCreateSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Monitor name
                   </label>
                   <input
@@ -851,20 +851,20 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Production API Health"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                   {fieldErrors.name && (
                     <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.name}</p>
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     HTTP method
                   </label>
                   <select
                     value={method}
                     onChange={(e) => setMethod(e.target.value as HttpMethod)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   >
                     <option value="GET">GET</option>
                     <option value="HEAD">HEAD</option>
@@ -873,7 +873,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                   Public URL (http / https)
                 </label>
                 <input
@@ -882,7 +882,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://api.yourdomain.com/health"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                 />
                 {fieldErrors.url ? (
                   <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{fieldErrors.url}</p>
@@ -895,13 +895,13 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Interval
                   </label>
                   <select
                     value={intervalMinutes}
                     onChange={(e) => setIntervalMinutes(Number(e.target.value) as CheckIntervalMinutes)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   >
                     {[5, 10, 15, 30, 60].map((m) => (
                       <option key={m} value={m}>
@@ -911,7 +911,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Timeout (s)
                   </label>
                   <input
@@ -920,11 +920,11 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                     max={30}
                     value={timeoutSeconds}
                     onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Retry fails
                   </label>
                   <input
@@ -933,11 +933,11 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                     max={5}
                     value={retryThreshold}
                     onChange={(e) => setRetryThreshold(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Slow (ms)
                   </label>
                   <input
@@ -947,21 +947,21 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                     step={50}
                     value={responseThresholdMs}
                     onChange={(e) => setResponseThresholdMs(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Expected status codes
                   </label>
                   <input
                     value={expectedCodes}
                     onChange={(e) => setExpectedCodes(e.target.value)}
                     placeholder="200, 204"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                   {fieldErrors.expected_status_codes && (
                     <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -970,60 +970,60 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                     Tags (comma separated)
                   </label>
                   <input
                     value={tagsInput}
                     onChange={(e) => setTagsInput(e.target.value)}
                     placeholder="production, billing"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                   />
                 </div>
               </div>
 
               {defaultType === 'api' && (
                 <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DDE7E3] dark:border-[#1D2B35]">
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                         Required JSON field
                       </label>
                       <input
                         value={jsonField}
                         onChange={(e) => setJsonField(e.target.value)}
                         placeholder="status"
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                         Expected value (optional)
                       </label>
                       <input
                         value={jsonValue}
                         onChange={(e) => setJsonValue(e.target.value)}
                         placeholder="healthy"
-                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                       />
                     </div>
                   </div>
 
                   {isLive && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200 dark:border-slate-800">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DDE7E3] dark:border-[#1D2B35]">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                           Credential header (optional)
                         </label>
                         <input
                           value={credentialHeader}
                           onChange={(e) => setCredentialHeader(e.target.value)}
                           placeholder="Authorization"
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                        <label className="block text-xs font-medium text-[#10241D] dark:text-[#CBD5E1] mb-1">
                           Credential value (encrypted at rest)
                         </label>
                         <input
@@ -1032,7 +1032,7 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                           value={credentialValue}
                           onChange={(e) => setCredentialValue(e.target.value)}
                           placeholder="Bearer ..."
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1424] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          className="w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#0B1218] px-3 py-2 text-xs font-mono-tabular focus:outline-none focus:ring-2 focus:ring-[#10B981]"
                         />
                       </div>
                     </div>
@@ -1045,14 +1045,14 @@ export function MonitorsPage({ defaultType }: { defaultType: MonitorType }) {
                   type="button"
                   onClick={() => setCreateOpen(false)}
                   disabled={createMonitorMutation.isPending}
-                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={!isLive || !canWrite || createMonitorMutation.isPending}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {createMonitorMutation.isPending ? (
                     <>

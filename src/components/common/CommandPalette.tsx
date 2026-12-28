@@ -7,13 +7,16 @@ import {
   Bot,
   FileText,
   Globe,
+  History,
   LayoutDashboard,
   Moon,
+  Palette,
   Plug,
   Radio,
   Search,
   Server,
   Settings,
+  Shield,
   ShieldCheck,
   Siren,
   Sun,
@@ -51,21 +54,23 @@ export function CommandPalette({
       onClose();
     };
     return [
-      { id: 'dash', label: 'Dashboard', section: 'Navigation', icon: LayoutDashboard, action: go('/app'), keywords: 'overview home stats' },
-      { id: 'web', label: 'Website Monitors', section: 'Navigation', icon: Globe, action: go('/app/monitors'), keywords: 'http sites uptime' },
-      { id: 'api', label: 'API Monitors', section: 'Navigation', icon: Server, action: go('/app/api-monitors'), keywords: 'rest json assertions' },
-      { id: 'ssl', label: 'SSL Monitoring', section: 'Navigation', icon: ShieldCheck, action: go('/app/ssl'), keywords: 'tls certificates expiry' },
-      { id: 'dns', label: 'Domain & DNS', section: 'Navigation', icon: Radio, action: go('/app/dns'), keywords: 'rdap records cname mx txt' },
-      { id: 'inc', label: 'Incidents', section: 'Navigation', icon: Siren, action: go('/app/incidents'), keywords: 'outages alerts maintenance' },
-      { id: 'ai', label: 'AI Troubleshooter', section: 'Navigation', icon: Bot, action: go('/app/ai'), keywords: 'gemini diagnostics errors' },
-      { id: 'sp', label: 'Status Pages', section: 'Navigation', icon: Activity, action: go('/app/status-pages'), keywords: 'public status' },
-      { id: 'analytics', label: 'Analytics', section: 'Navigation', icon: BarChart3, action: go('/app/analytics'), keywords: 'percentiles latency coverage' },
-      { id: 'reports', label: 'Reports', section: 'Navigation', icon: FileText, action: go('/app/reports'), keywords: 'csv pdf export' },
-      { id: 'notif', label: 'Notifications', section: 'Navigation', icon: Bell, action: go('/app/notifications'), keywords: 'alerts inbox' },
-      { id: 'int', label: 'Integrations', section: 'Navigation', icon: Plug, action: go('/app/integrations'), keywords: 'gmail telegram scheduler' },
-      { id: 'team', label: 'Team Management', section: 'Navigation', icon: Users, action: go('/app/team'), keywords: 'roles members' },
-      { id: 'settings', label: 'Settings', section: 'Navigation', icon: Settings, action: go('/app/settings'), keywords: 'profile sessions audit' },
-      { id: 'public-status', label: 'View Public Status Page', section: 'Actions', icon: Globe, action: go('/status/my-company'), keywords: 'external preview' },
+      { id: 'dash', label: 'Dashboard', section: 'Monitoring', icon: LayoutDashboard, action: go('/app'), keywords: 'overview home stats kpi' },
+      { id: 'mon', label: 'Monitors — Website', section: 'Monitoring', icon: Globe, action: go('/app/monitors'), keywords: 'http sites uptime' },
+      { id: 'api', label: 'Monitors — API', section: 'Monitoring', icon: Server, action: go('/app/api-monitors'), keywords: 'rest json assertions' },
+      { id: 'ssl', label: 'Monitors — SSL', section: 'Monitoring', icon: ShieldCheck, action: go('/app/ssl'), keywords: 'tls certificates expiry' },
+      { id: 'dns', label: 'Monitors — Domain & DNS', section: 'Monitoring', icon: Radio, action: go('/app/dns'), keywords: 'rdap records cname mx txt' },
+      { id: 'inc', label: 'Incidents & AI — Incidents', section: 'Monitoring', icon: Siren, action: go('/app/incidents'), keywords: 'outages alerts maintenance' },
+      { id: 'ai', label: 'Incidents & AI — AI Troubleshooter', section: 'Monitoring', icon: Bot, action: go('/app/ai'), keywords: 'gemini diagnostics root cause' },
+      { id: 'sp', label: 'Status Pages', section: 'Monitoring', icon: Activity, action: go('/app/status-pages'), keywords: 'public status slug' },
+      { id: 'rep', label: 'Reports & Analytics — Reports', section: 'Monitoring', icon: FileText, action: go('/app/reports'), keywords: 'pdf csv export download' },
+      { id: 'analytics', label: 'Reports & Analytics — Analytics', section: 'Monitoring', icon: BarChart3, action: go('/app/analytics'), keywords: 'percentiles p95 latency coverage' },
+      { id: 'history', label: 'Reports & Analytics — Export History', section: 'Monitoring', icon: History, action: go('/app/reports?tab=history'), keywords: 'runs telegram downloads' },
+      { id: 'notif', label: 'Notifications', section: 'Workspace', icon: Bell, action: go('/app/notifications'), keywords: 'telegram email alerts schedule' },
+      { id: 'settings', label: 'Settings — General', section: 'Workspace', icon: Settings, action: go('/app/settings'), keywords: 'profile plan quota' },
+      { id: 'appearance', label: 'Settings — Appearance', section: 'Workspace', icon: Palette, action: go('/app/settings?tab=appearance'), keywords: 'theme light dark' },
+      { id: 'int', label: 'Settings — Integrations', section: 'Workspace', icon: Plug, action: go('/app/integrations'), keywords: 'gmail telegram scheduler env' },
+      { id: 'team', label: 'Settings — Team', section: 'Workspace', icon: Users, action: go('/app/team'), keywords: 'roles members rbac' },
+      { id: 'security', label: 'Settings — Security', section: 'Workspace', icon: Shield, action: go('/app/settings?tab=security'), keywords: 'sessions audit logs' },
       {
         id: 'theme',
         label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Theme`,
@@ -124,18 +129,18 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-[#080D12]/75"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Command palette"
     >
       <div
-        className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C30] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-[#DDE7E3] dark:border-[#1D2B35]">
+          <Search className="w-4 h-4 text-[#64748B] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
@@ -144,14 +149,14 @@ export function CommandPalette({
               setQuery(e.target.value);
               setActiveIndex(0);
             }}
-            placeholder="Jump to page or action..."
-            className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+            placeholder="Jump to section, tab, or action..."
+            className="w-full bg-transparent text-sm text-[#10241D] dark:text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
           />
           <button
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+            className="p-1 rounded-md text-[#64748B] hover:text-[#10241D] dark:hover:text-[#F8FAFC] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -159,7 +164,9 @@ export function CommandPalette({
 
         <div className="max-h-80 overflow-y-auto py-2">
           {filtered.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-slate-500">No matching commands found.</p>
+            <p className="px-4 py-6 text-center text-sm text-[#52645D] dark:text-[#94A3B8]">
+              No matching commands found.
+            </p>
           ) : (
             filtered.map((item, idx) => {
               const Icon = item.icon;
@@ -172,23 +179,23 @@ export function CommandPalette({
                   className={cn(
                     'w-full flex items-center justify-between px-4 py-2.5 text-left text-sm transition-colors cursor-pointer',
                     idx === activeIndex
-                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      ? 'bg-[#047857]/10 text-[#047857] dark:bg-[#10B981]/15 dark:text-[#10B981]'
+                      : 'text-[#10241D] dark:text-[#F8FAFC] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D]'
                   )}
                 >
                   <span className="flex items-center gap-3 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0 opacity-75" aria-hidden="true" />
+                    <Icon className="w-4 h-4 shrink-0 opacity-80" aria-hidden="true" />
                     <span className="truncate font-medium">{item.label}</span>
                   </span>
-                  <span className="text-xs text-slate-400 shrink-0 ml-4">{item.section}</span>
+                  <span className="text-xs text-[#64748B] shrink-0 ml-4">{item.section}</span>
                 </button>
               );
             })
           )}
         </div>
 
-        <div className="flex items-center justify-between px-4 py-2 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500">
-          <span>Use arrow keys to navigate and Enter to select</span>
+        <div className="flex items-center justify-between px-4 py-2 border-t border-[#DDE7E3] dark:border-[#1D2B35] text-[11px] text-[#64748B]">
+          <span>Use arrow keys and Enter to jump</span>
           <span className="font-mono-tabular">Esc</span>
         </div>
       </div>

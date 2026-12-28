@@ -80,12 +80,12 @@ export function MonitorHistoryDrawer({
       aria-label={`${monitor.name} details and history`}
     >
       <div
-        className="w-full max-w-xl bg-white dark:bg-[#0D1424] border-l border-slate-200 dark:border-slate-800 h-full overflow-y-auto p-6 space-y-5"
+        className="w-full max-w-xl bg-white dark:bg-[#0B1218] border-l border-[#DDE7E3] dark:border-[#1D2B35] h-full overflow-y-auto p-6 space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white truncate">
+            <h3 className="text-lg font-semibold text-[#10241D] dark:text-[#F8FAFC] truncate">
               {monitor.name}
             </h3>
             <p className="text-xs font-mono-tabular text-slate-500 mt-1 break-all">
@@ -110,7 +110,7 @@ export function MonitorHistoryDrawer({
             type="button"
             disabled={mutationsDisabled || isRunning}
             onClick={() => onRunCheck(monitor)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#6366F1] hover:bg-indigo-500 text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isRunning ? (
               <>
@@ -128,7 +128,7 @@ export function MonitorHistoryDrawer({
             type="button"
             disabled={mutationsDisabled}
             onClick={() => onEdit(monitor)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
             Edit
@@ -137,7 +137,7 @@ export function MonitorHistoryDrawer({
             type="button"
             disabled={mutationsDisabled || isTogglingPause}
             onClick={() => onTogglePause(monitor)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] text-xs font-medium text-[#10241D] dark:text-[#E2E8F0] hover:bg-[#F4F7F6] dark:hover:bg-[#17232D] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isTogglingPause ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -151,7 +151,7 @@ export function MonitorHistoryDrawer({
         </div>
 
         {monitor.baselineStartedAt && (
-          <div className="rounded-lg border border-indigo-500/30 bg-indigo-50 dark:bg-indigo-500/10 p-3 text-xs text-indigo-900 dark:text-indigo-200">
+          <div className="rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 p-3 text-xs text-[#047857] dark:text-[#A7F3D0]">
             <p className="font-medium">
               Monitoring baseline restarted {formatISTShort(monitor.baselineStartedAt)}
             </p>
@@ -186,7 +186,7 @@ export function MonitorHistoryDrawer({
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 border-y border-slate-200 dark:border-slate-800 py-4 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 border-y border-[#DDE7E3] dark:border-[#1D2B35] py-4 text-xs">
           <div>
             <p className="text-slate-500">Status</p>
             <div className="mt-1">
@@ -195,31 +195,31 @@ export function MonitorHistoryDrawer({
           </div>
           <div>
             <p className="text-slate-500">Last HTTP status</p>
-            <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
+            <p className="mt-1 font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]">
               {monitor.lastStatusCode ?? 'Not checked yet'}
             </p>
           </div>
           <div>
             <p className="text-slate-500">Expected codes</p>
-            <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
+            <p className="mt-1 font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]">
               {monitor.expectedStatusCodes.join(', ')}
             </p>
           </div>
           <div>
             <p className="text-slate-500">Coverage (7d)</p>
-            <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
+            <p className="mt-1 font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]">
               {monitor.coveragePercent.toFixed(1)}%
             </p>
           </div>
           <div>
             <p className="text-slate-500">Slow / Retry</p>
-            <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
+            <p className="mt-1 font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]">
               {monitor.responseThresholdMs}ms / {monitor.retryThreshold} fails
             </p>
           </div>
           <div>
             <p className="text-slate-500">Interval / Timeout</p>
-            <p className="mt-1 font-mono-tabular text-slate-900 dark:text-white">
+            <p className="mt-1 font-mono-tabular text-[#10241D] dark:text-[#F8FAFC]">
               {monitor.intervalMinutes}m / {monitor.timeoutSeconds}s
             </p>
           </div>
@@ -234,13 +234,13 @@ export function MonitorHistoryDrawer({
 
         {/* History Tabs */}
         <div className="space-y-3">
-          <div className="flex items-center gap-4 border-b border-slate-200 dark:border-slate-800 text-xs">
+          <div className="flex items-center gap-4 border-b border-[#DDE7E3] dark:border-[#1D2B35] text-xs">
             <button
               type="button"
               onClick={() => setActiveTab('checks')}
               className={`inline-flex items-center gap-1.5 pb-2.5 border-b-2 font-medium transition-colors cursor-pointer ${
                 activeTab === 'checks'
-                  ? 'border-indigo-500 text-slate-900 dark:text-white'
+                  ? 'border-[#10B981] text-[#10241D] dark:text-[#F8FAFC]'
                   : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
               }`}
             >
@@ -252,7 +252,7 @@ export function MonitorHistoryDrawer({
               onClick={() => setActiveTab('config')}
               className={`inline-flex items-center gap-1.5 pb-2.5 border-b-2 font-medium transition-colors cursor-pointer ${
                 activeTab === 'config'
-                  ? 'border-indigo-500 text-slate-900 dark:text-white'
+                  ? 'border-[#10B981] text-[#10241D] dark:text-[#F8FAFC]'
                   : 'border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300'
               }`}
             >
@@ -277,13 +277,13 @@ export function MonitorHistoryDrawer({
                 No checks recorded yet. Click &quot;Run Check&quot; to record the first real check.
               </p>
             ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800 max-h-80 overflow-y-auto">
+              <div className="divide-y divide-[#DDE7E3] dark:divide-[#1D2B35] border-y border-[#DDE7E3] dark:border-[#1D2B35] max-h-80 overflow-y-auto">
                 {checks.map((chk) => (
                   <div key={chk.id} className="py-2.5 space-y-1 text-[11px]">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0 flex-wrap">
                         <MonitorStatusText status={chk.status} />
-                        <span className="font-mono-tabular text-slate-700 dark:text-slate-200">
+                        <span className="font-mono-tabular text-[#10241D] dark:text-[#E2E8F0]">
                           HTTP {chk.httpStatus ?? '—'}
                         </span>
                         <span className="font-mono-tabular text-slate-500">
@@ -324,7 +324,7 @@ export function MonitorHistoryDrawer({
           ) : configEvents.length === 0 ? (
             <p className="text-xs text-slate-500">No configuration change events recorded yet.</p>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800 max-h-80 overflow-y-auto">
+            <div className="divide-y divide-[#DDE7E3] dark:divide-[#1D2B35] border-y border-[#DDE7E3] dark:border-[#1D2B35] max-h-80 overflow-y-auto">
               {configEvents.map((ev) => {
                 const formatted = formatConfigEventLabel(ev);
                 return (
@@ -338,7 +338,7 @@ export function MonitorHistoryDrawer({
                       </span>
                     </div>
                     {formatted.detail && (
-                      <p className="text-slate-600 dark:text-slate-300 break-all">{formatted.detail}</p>
+                      <p className="text-[#52645D] dark:text-[#94A3B8] break-all">{formatted.detail}</p>
                     )}
                     <p className="text-[10px] text-slate-400">By {ev.actorEmail}</p>
                   </div>
@@ -350,8 +350,8 @@ export function MonitorHistoryDrawer({
 
         {monitor.jsonAssertions.length > 0 && (
           <div>
-            <h4 className="text-xs font-semibold text-slate-900 dark:text-white mb-2">JSON Assertions</h4>
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 border-y border-slate-200 dark:border-slate-800">
+            <h4 className="text-xs font-semibold text-[#10241D] dark:text-[#F8FAFC] mb-2">JSON Assertions</h4>
+            <div className="divide-y divide-[#DDE7E3] dark:divide-[#1D2B35] border-y border-[#DDE7E3] dark:border-[#1D2B35]">
               {monitor.jsonAssertions.map((a, i) => (
                 <div key={i} className="py-2 flex items-center justify-between text-xs">
                   <span className="font-mono-tabular text-slate-800 dark:text-slate-200">{a.field}</span>
@@ -366,10 +366,10 @@ export function MonitorHistoryDrawer({
 
         {monitor.lastJsonPreview && (
           <div>
-            <h4 className="text-xs font-semibold text-slate-900 dark:text-white mb-2">
+            <h4 className="text-xs font-semibold text-[#10241D] dark:text-[#F8FAFC] mb-2">
               Response JSON Preview (secrets redacted)
             </h4>
-            <pre className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#080D17] p-3 text-[11px] font-mono-tabular text-slate-800 dark:text-slate-200 overflow-x-auto">
+            <pre className="rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#080D12] p-3 text-[11px] font-mono-tabular text-slate-800 dark:text-slate-200 overflow-x-auto">
               {redactSecretsInText(monitor.lastJsonPreview)}
             </pre>
           </div>

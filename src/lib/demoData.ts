@@ -309,8 +309,8 @@ export const DEMO_UPTIME_SERIES = {
 
 export const DEMO_STATUS_DISTRIBUTION = [
   { code: '200 OK', count: 14820, color: '#22C55E' },
-  { code: '204 No Content', count: 940, color: '#22D3EE' },
-  { code: '301 Redirect', count: 412, color: '#6366F1' },
+  { code: '204 No Content', count: 940, color: '#38BDF8' },
+  { code: '301 Redirect', count: 412, color: '#10B981' },
   { code: '429 Rate Limit', count: 38, color: '#F59E0B' },
   { code: '502 Bad Gateway', count: 64, color: '#EF4444' },
 ];

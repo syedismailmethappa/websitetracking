@@ -115,7 +115,7 @@ export function isValidSlug(slug: string): boolean {
   return SLUG_RE.test(slug);
 }
 
-export function sanitizeHexColor(raw: string | undefined, fallback = '#6366F1'): string {
+export function sanitizeHexColor(raw: string | undefined, fallback = '#10B981'): string {
   const val = String(raw || '').trim();
   return HEX_COLOR_RE.test(val) ? val.toUpperCase() : fallback;
 }
@@ -189,7 +189,7 @@ export function mapApiStatusPage(raw: ApiStatusPagePayload): StatusPageConfig {
     description: raw.description ?? '',
     logoLabel: raw.logo_label ?? raw.title,
     logoUrl: sanitizeLogoUrl(raw.logo_url),
-    accentColor: sanitizeHexColor(raw.accent_color, '#6366F1'),
+    accentColor: sanitizeHexColor(raw.accent_color, '#10B981'),
     brandBgColor: raw.brand_bg_color ? sanitizeHexColor(raw.brand_bg_color, '') : '',
     theme: raw.theme ?? 'dark',
     isPublic: Boolean(raw.is_public),

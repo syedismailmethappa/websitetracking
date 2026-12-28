@@ -8,18 +8,12 @@ import { PricingPage } from './pages/public/PricingPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/public/AuthPages';
 import { PublicStatusPage } from './pages/public/PublicStatusPage';
 import { DashboardPage } from './pages/app/DashboardPage';
-import { MonitorsPage } from './pages/app/MonitorsPage';
-import { SslMonitoringPage } from './pages/app/SslMonitoringPage';
-import { DnsMonitoringPage } from './pages/app/DnsMonitoringPage';
-import { IncidentsPage } from './pages/app/IncidentsPage';
-import { AiTroubleshooterPage } from './pages/app/AiTroubleshooterPage';
+import { MonitorsHubPage } from './pages/app/MonitorsHubPage';
+import { IncidentsHubPage } from './pages/app/IncidentsHubPage';
 import { StatusPagesAdminPage } from './pages/app/StatusPagesAdminPage';
-import { AnalyticsPage } from './pages/app/AnalyticsPage';
-import { ReportsPage } from './pages/app/ReportsPage';
+import { ReportsHubPage } from './pages/app/ReportsHubPage';
 import { NotificationsPage } from './pages/app/NotificationsPage';
-import { IntegrationsPage } from './pages/app/IntegrationsPage';
-import { TeamPage } from './pages/app/TeamPage';
-import { SettingsPage } from './pages/app/SettingsPage';
+import { SettingsHubPage } from './pages/app/SettingsHubPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,22 +40,34 @@ export default function App() {
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/status/:slug" element={<PublicStatusPage />} />
 
-              {/* Authenticated Console Routes */}
+              {/* Authenticated Console Routes (7 sections + compatible sub-route tab defaults) */}
               <Route path="/app" element={<AppShell />}>
                 <Route index element={<DashboardPage />} />
-                <Route path="monitors" element={<MonitorsPage defaultType="website" />} />
-                <Route path="api-monitors" element={<MonitorsPage defaultType="api" />} />
-                <Route path="ssl" element={<SslMonitoringPage />} />
-                <Route path="dns" element={<DnsMonitoringPage />} />
-                <Route path="incidents" element={<IncidentsPage />} />
-                <Route path="ai" element={<AiTroubleshooterPage />} />
+
+                {/* Monitors Hub */}
+                <Route path="monitors" element={<MonitorsHubPage defaultTab="website" />} />
+                <Route path="api-monitors" element={<MonitorsHubPage defaultTab="api" />} />
+                <Route path="ssl" element={<MonitorsHubPage defaultTab="ssl" />} />
+                <Route path="dns" element={<MonitorsHubPage defaultTab="dns" />} />
+
+                {/* Incidents & AI Hub */}
+                <Route path="incidents" element={<IncidentsHubPage defaultTab="incidents" />} />
+                <Route path="ai" element={<IncidentsHubPage defaultTab="ai" />} />
+
+                {/* Status Pages */}
                 <Route path="status-pages" element={<StatusPagesAdminPage />} />
-                <Route path="analytics" element={<AnalyticsPage />} />
-                <Route path="reports" element={<ReportsPage />} />
+
+                {/* Reports & Analytics Hub */}
+                <Route path="reports" element={<ReportsHubPage defaultTab="reports" />} />
+                <Route path="analytics" element={<ReportsHubPage defaultTab="analytics" />} />
+
+                {/* Notifications */}
                 <Route path="notifications" element={<NotificationsPage />} />
-                <Route path="integrations" element={<IntegrationsPage />} />
-                <Route path="team" element={<TeamPage />} />
-                <Route path="settings" element={<SettingsPage />} />
+
+                {/* Settings Hub */}
+                <Route path="settings" element={<SettingsHubPage defaultTab="general" />} />
+                <Route path="integrations" element={<SettingsHubPage defaultTab="integrations" />} />
+                <Route path="team" element={<SettingsHubPage defaultTab="team" />} />
               </Route>
 
               <Route path="*" element={<Navigate to="/" replace />} />
