@@ -1355,10 +1355,32 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
             is_public=False,
             created_by=self.owner_a.email,
         )
-        # Private incident (must never appear)
+        # Create a second selected visible monitor in the same workspace so the
+        # private incident respects unique_open_incident_per_monitor while still
+        # proving is_public=False incidents are never exposed on selected monitors.
+        mon_public_secondary = Monitor.objects.create(
+            workspace=self.ws_a,
+            name="Webhook Internal Name",
+            url="https://webhook-secret.example.com/hook?key=WH_SECRET_Q",
+            monitor_type=Monitor.Type.API,
+            status=Monitor.Status.PENDING,
+            interval_minutes=5,
+        )
+        from apps.core.models import StatusPageComponent
+
+        StatusPageComponent.objects.create(
+            status_page=self.page_a,
+            monitor=mon_public_secondary,
+            display_name="Webhooks API",
+            description="Customer webhook delivery",
+            group_name="Core APIs",
+            sort_order=2,
+            is_visible=True,
+        )
+        # Private incident on a selected visible monitor (must never appear)
         Incident.objects.create(
             workspace=self.ws_a,
-            monitor=self.mon_public,
+            monitor=mon_public_secondary,
             title="PRIVATE_INCIDENT_TITLE_SECRET",
             status=Incident.Status.INVESTIGATING,
             severity=Incident.Severity.CRITICAL,
@@ -1401,8 +1423,9 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
         raw = str(body)
 
         self.assertEqual(body["slug"], "acme-live")
-        self.assertEqual(len(body["components"]), 1)  # hidden component excluded
+        self.assertEqual(len(body["components"]), 2)  # hidden component excluded
         self.assertEqual(body["components"][0]["name"], "Payments API")
+        self.assertEqual(body["components"][1]["name"], "Webhooks API")
         # Zero checks => honest insufficient_data (never assumed operational)
         self.assertEqual(body["overallStatus"], "insufficient_data")
         self.assertEqual(body["components"][0]["status"], "insufficient_data")
@@ -1423,6 +1446,9 @@ class StatusPagesAndPublicIncidentsTests(TestCase):
             "PRIVATE_MAINTENANCE_SECRET",
             "Hidden Admin Component",
             "Private Admin Panel",
+            "Webhook Internal Name",
+            "webhook-secret.example.com",
+            "WH_SECRET_Q",
             str(self.ws_a.id),
             self.owner_a.email,
         ):
