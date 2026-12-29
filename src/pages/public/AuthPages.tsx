@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, Lock, Radar, ShieldCheck } from 'lucide-react';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, Lock, Radar, RefreshCw, ShieldCheck } from 'lucide-react';
 import { BrandMark } from '../../components/common/BrandMark';
 import { useAuth } from '../../contexts/AuthContext';
-import { apiRequest } from '../../lib/api';
+import { IS_API_CONFIGURED, apiRequest } from '../../lib/api';
 
 function AuthLayout({
   title,
@@ -14,7 +14,7 @@ function AuthLayout({
   subtitle: string;
   children: React.ReactNode;
 }) {
-  const { mode } = useAuth();
+  const { mode, checkingHealth, recheckBackend } = useAuth();
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#F4F7F6] dark:bg-[#080D12] text-[#10241D] dark:text-[#F8FAFC]">
@@ -78,9 +78,28 @@ function AuthLayout({
           <h1 className="text-xl font-semibold tracking-tight text-[#10241D] dark:text-[#F8FAFC]">{title}</h1>
           <p className="mt-1.5 text-sm text-[#52645D] dark:text-[#94A3B8]">{subtitle}</p>
 
-          {mode === 'preview' && (
-            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
-              Django API is currently unreachable. Real authentication is disabled; you can inspect the interface in read-only Preview Mode.
+          {checkingHealth && IS_API_CONFIGURED && (
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#0B1218] p-3 text-xs text-[#52645D] dark:text-[#94A3B8]">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#047857] dark:text-[#10B981]" aria-hidden="true" />
+              <span>Connecting to PulseWatch API...</span>
+            </div>
+          )}
+
+          {!checkingHealth && mode === 'preview' && (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200 flex items-start justify-between gap-3">
+              <span>
+                Django API is currently unreachable. Real authentication is disabled; you can inspect the interface in read-only Preview Mode.
+              </span>
+              {IS_API_CONFIGURED && (
+                <button
+                  type="button"
+                  onClick={() => void recheckBackend()}
+                  className="inline-flex items-center gap-1 font-semibold underline shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  Retry
+                </button>
+              )}
             </div>
           )}
 
@@ -95,7 +114,15 @@ const INPUT_CLASS =
   'w-full rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#0B1218] px-3.5 py-2.5 text-sm text-[#10241D] dark:text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#10B981]';
 
 export function LoginPage() {
-  const { login, mode, enterPreviewMode, sessionExpired, clearSessionExpired } = useAuth();
+  const {
+    login,
+    mode,
+    checkingHealth,
+    isAuthenticated,
+    enterPreviewMode,
+    sessionExpired,
+    clearSessionExpired,
+  } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState('');
@@ -109,6 +136,10 @@ export function LoginPage() {
     requestedPath?.pathname && requestedPath.pathname.startsWith('/app')
       ? `${requestedPath.pathname}${requestedPath.search || ''}`
       : '/app';
+
+  if (!checkingHealth && mode === 'live' && isAuthenticated) {
+    return <Navigate to={redirectTo} replace />;
+  }
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -200,14 +231,14 @@ export function LoginPage() {
 
         <button
           type="submit"
-          disabled={submitting || mode === 'preview'}
+          disabled={submitting || checkingHealth || mode === 'preview'}
           className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           {submitting ? 'Signing in...' : 'Sign in'}
         </button>
 
-        {mode === 'preview' && (
+        {!checkingHealth && mode === 'preview' && (
           <button
             type="button"
             onClick={() => {
@@ -232,7 +263,7 @@ export function LoginPage() {
 }
 
 export function RegisterPage() {
-  const { register, mode, enterPreviewMode } = useAuth();
+  const { register, mode, checkingHealth, isAuthenticated, enterPreviewMode } = useAuth();
   const navigate = useNavigate();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -240,6 +271,10 @@ export function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  if (!checkingHealth && mode === 'live' && isAuthenticated) {
+    return <Navigate to="/app" replace />;
+  }
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -334,14 +369,14 @@ export function RegisterPage() {
 
         <button
           type="submit"
-          disabled={submitting || mode === 'preview'}
+          disabled={submitting || checkingHealth || mode === 'preview'}
           className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           {submitting ? 'Creating workspace...' : 'Create workspace'}
         </button>
 
-        {mode === 'preview' && (
+        {!checkingHealth && mode === 'preview' && (
           <button
             type="button"
             onClick={() => {

@@ -1,6 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { apiRequest, checkBackendHealth, setAuthFailureHandler } from '../lib/api';
+import {
+  apiRequest,
+  checkBackendHealth,
+  clearFallbackAuthTokens,
+  setAuthFailureHandler,
+  setFallbackAuthTokens,
+} from '../lib/api';
 import { DEMO_USER, DEMO_WORKSPACES } from '../lib/demoData';
 import type { BackendHealth, User, Workspace } from '../types';
 
@@ -90,6 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearSessionState = useCallback(
     (markExpired = false) => {
       purgeLegacyTokenStorage();
+      clearFallbackAuthTokens();
       persistWorkspaceId('');
       hadSessionRef.current = false;
       setUser(null);
@@ -175,8 +182,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     purgeLegacyTokenStorage();
+    clearFallbackAuthTokens();
     queryClient.clear();
-    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>(
+    const res = await apiRequest<{
+      user: User;
+      workspaces: Workspace[];
+      access?: string;
+      refresh?: string;
+    }>(
       '/api/v1/auth/login/',
       {
         method: 'POST',
@@ -184,6 +197,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       false
     );
+    setFallbackAuthTokens(res.access, res.refresh);
     applyAuthenticatedSession(res.user, res.workspaces);
   };
 
@@ -193,8 +207,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     purgeLegacyTokenStorage();
+    clearFallbackAuthTokens();
     queryClient.clear();
-    const res = await apiRequest<{ user: User; workspaces: Workspace[] }>(
+    const res = await apiRequest<{
+      user: User;
+      workspaces: Workspace[];
+      access?: string;
+      refresh?: string;
+    }>(
       '/api/v1/auth/register/',
       {
         method: 'POST',
@@ -202,6 +222,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       },
       false
     );
+    setFallbackAuthTokens(res.access, res.refresh);
     applyAuthenticatedSession(res.user, res.workspaces);
   };
 

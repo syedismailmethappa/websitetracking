@@ -14,8 +14,73 @@ const AUTH_EXEMPT_PATHS = [
   '/api/v1/auth/forgot-password/',
 ];
 
+const SESSION_ACCESS_KEY = 'pulsewatch-session-access';
+const SESSION_REFRESH_KEY = 'pulsewatch-session-refresh';
+const SESSION_COOKIES_BLOCKED_KEY = 'pulsewatch-cookies-blocked';
+
 let onAuthFailureHandler: (() => void) | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
+let inMemoryAccessToken = '';
+let inMemoryRefreshToken = '';
+let cookiesBlocked = false;
+
+function hydrateSessionFallback(): void {
+  try {
+    if (sessionStorage.getItem(SESSION_COOKIES_BLOCKED_KEY) === '1') {
+      cookiesBlocked = true;
+      if (!inMemoryAccessToken) {
+        inMemoryAccessToken = sessionStorage.getItem(SESSION_ACCESS_KEY) || '';
+      }
+      if (!inMemoryRefreshToken) {
+        inMemoryRefreshToken = sessionStorage.getItem(SESSION_REFRESH_KEY) || '';
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+hydrateSessionFallback();
+
+export function setFallbackAuthTokens(access?: string | null, refresh?: string | null): void {
+  inMemoryAccessToken = (access || '').trim();
+  inMemoryRefreshToken = (refresh || '').trim();
+  if (cookiesBlocked) {
+    try {
+      if (inMemoryAccessToken) sessionStorage.setItem(SESSION_ACCESS_KEY, inMemoryAccessToken);
+      else sessionStorage.removeItem(SESSION_ACCESS_KEY);
+      if (inMemoryRefreshToken) sessionStorage.setItem(SESSION_REFRESH_KEY, inMemoryRefreshToken);
+      else sessionStorage.removeItem(SESSION_REFRESH_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
+function markCookiesBlocked(): void {
+  cookiesBlocked = true;
+  try {
+    sessionStorage.setItem(SESSION_COOKIES_BLOCKED_KEY, '1');
+    if (inMemoryAccessToken) sessionStorage.setItem(SESSION_ACCESS_KEY, inMemoryAccessToken);
+    if (inMemoryRefreshToken) sessionStorage.setItem(SESSION_REFRESH_KEY, inMemoryRefreshToken);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function clearFallbackAuthTokens(): void {
+  inMemoryAccessToken = '';
+  inMemoryRefreshToken = '';
+  cookiesBlocked = false;
+  refreshInFlight = null;
+  try {
+    sessionStorage.removeItem(SESSION_ACCESS_KEY);
+    sessionStorage.removeItem(SESSION_REFRESH_KEY);
+    sessionStorage.removeItem(SESSION_COOKIES_BLOCKED_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 export function setAuthFailureHandler(handler: (() => void) | null): void {
   onAuthFailureHandler = handler;
@@ -76,7 +141,7 @@ function parseDrfErrorPayload(
   };
 }
 
-export async function checkBackendHealth(timeoutMs = 3000): Promise<BackendHealth> {
+export async function checkBackendHealth(timeoutMs = 10000): Promise<BackendHealth> {
   if (!IS_API_CONFIGURED) {
     return { status: 'unavailable' };
   }
@@ -113,8 +178,10 @@ export async function checkBackendHealth(timeoutMs = 3000): Promise<BackendHealt
 
 async function performRefreshRequest(): Promise<boolean> {
   if (!IS_API_CONFIGURED) return false;
+  hydrateSessionFallback();
   try {
-    // Never send an Authorization header on refresh; rely solely on the HttpOnly refresh cookie
+    // Prefer HttpOnly refresh cookie; fall back to body refresh token if browser blocks cross-site cookies
+    const sendBodyFallback = cookiesBlocked && Boolean(inMemoryRefreshToken);
     const res = await fetch(`${API_ORIGIN}/api/v1/auth/refresh/`, {
       method: 'POST',
       credentials: 'include',
@@ -123,8 +190,48 @@ async function performRefreshRequest(): Promise<boolean> {
         'Content-Type': 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
       },
+      body: sendBodyFallback ? JSON.stringify({ refresh: inMemoryRefreshToken }) : undefined,
     });
-    return res.ok;
+
+    if (res.ok) {
+      try {
+        const data = (await res.json()) as { access?: string; refresh?: string };
+        if (data?.access || data?.refresh) {
+          setFallbackAuthTokens(data.access, data.refresh);
+        }
+      } catch {
+        // Ignore empty body
+      }
+      return true;
+    }
+
+    // Cookie refresh failed (e.g. third-party cookies blocked on this device); try fallback refresh token once
+    if (!sendBodyFallback && inMemoryRefreshToken) {
+      const fallbackRes = await fetch(`${API_ORIGIN}/api/v1/auth/refresh/`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({ refresh: inMemoryRefreshToken }),
+      });
+      if (fallbackRes.ok) {
+        markCookiesBlocked();
+        try {
+          const data = (await fallbackRes.json()) as { access?: string; refresh?: string };
+          if (data?.access || data?.refresh) {
+            setFallbackAuthTokens(data.access, data.refresh);
+          }
+        } catch {
+          // Ignore empty body
+        }
+        return true;
+      }
+    }
+
+    return false;
   } catch {
     return false;
   }
@@ -152,6 +259,7 @@ export async function apiRequest<T>(
     throw new ApiError(503, 'Django backend origin (VITE_API_ORIGIN) is not configured in Preview Mode.');
   }
 
+  hydrateSessionFallback();
   const { workspaceId, ...fetchOptions } = options;
   const headers = new Headers(fetchOptions.headers);
   if (!headers.has('Accept')) headers.set('Accept', 'application/json');
@@ -161,12 +269,19 @@ export async function apiRequest<T>(
   headers.set('X-Requested-With', 'XMLHttpRequest');
 
   const isAuthExempt = isAuthExemptPath(path);
+  let sentBearerFallback = false;
   if (isAuthExempt) {
     // Never send a stale Authorization header or workspace header on auth/health endpoints
     headers.delete('Authorization');
     headers.delete('X-Workspace-Id');
-  } else if (workspaceId && !headers.has('X-Workspace-Id')) {
-    headers.set('X-Workspace-Id', workspaceId);
+  } else {
+    if (workspaceId && !headers.has('X-Workspace-Id')) {
+      headers.set('X-Workspace-Id', workspaceId);
+    }
+    if (cookiesBlocked && inMemoryAccessToken && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+      sentBearerFallback = true;
+    }
   }
 
   const response = await fetch(`${API_ORIGIN}${path}`, {
@@ -175,9 +290,13 @@ export async function apiRequest<T>(
     headers,
   });
 
-  // Attempt single deduplicated refresh on 401 for protected endpoints only
+  // Attempt Bearer fallback (if cookies were blocked on this device) or refresh rotation on 401
   if (response.status === 401 && !isAuthExempt) {
     if (retryOnAuth) {
+      if (!sentBearerFallback && inMemoryAccessToken) {
+        markCookiesBlocked();
+        return apiRequest<T>(path, options, true);
+      }
       const refreshed = await refreshAccessCookieOnce();
       if (refreshed) {
         return apiRequest<T>(path, options, false);

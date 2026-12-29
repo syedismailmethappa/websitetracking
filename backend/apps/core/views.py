@@ -226,6 +226,8 @@ def register_view(request):
         {
             "user": UserSerializer(user).data,
             "workspaces": WorkspaceSerializer([ws], many=True, context={"request": request}).data,
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
         },
         status=status.HTTP_201_CREATED,
     )
@@ -249,6 +251,8 @@ def login_view(request):
         {
             "user": UserSerializer(user).data,
             "workspaces": WorkspaceSerializer(workspaces, many=True, context={"request": request}).data,
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
         }
     )
     _set_auth_cookies(resp, refresh)
@@ -260,10 +264,13 @@ def login_view(request):
 @permission_classes([permissions.AllowAny])
 def refresh_view(request):
     """
-    Validates refresh token cookie independently of any expired access cookie.
+    Validates refresh token cookie (or body fallback when third-party cookies are blocked)
+    independently of any expired access cookie.
     Rotates both access and refresh cookies on success, or clears stale cookies on failure.
     """
     raw_refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE)
+    if not raw_refresh and isinstance(request.data, dict):
+        raw_refresh = str(request.data.get("refresh") or "").strip()
     if not raw_refresh:
         resp = Response({"detail": "Refresh token missing. Please sign in again."}, status=status.HTTP_401_UNAUTHORIZED)
         _clear_auth_cookies(resp)
@@ -282,7 +289,14 @@ def refresh_view(request):
         _clear_auth_cookies(resp)
         return resp
 
-    resp = Response({"detail": "Token refreshed."}, status=status.HTTP_200_OK)
+    resp = Response(
+        {
+            "detail": "Token refreshed.",
+            "access": str(new_refresh.access_token),
+            "refresh": str(new_refresh),
+        },
+        status=status.HTTP_200_OK,
+    )
     _set_auth_cookies(resp, new_refresh)
     return resp
 

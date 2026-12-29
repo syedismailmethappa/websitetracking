@@ -2,11 +2,14 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { BrandMark } from '../common/BrandMark';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 
 export function PublicHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const { mode, checkingHealth, isAuthenticated } = useAuth();
+  const showConsoleCta = !checkingHealth && mode === 'live' && isAuthenticated;
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6]/90 dark:bg-[#080D12]/90 backdrop-blur-md">
@@ -43,18 +46,29 @@ export function PublicHeader() {
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
-          <Link
-            to="/login"
-            className="px-3.5 py-2 text-xs font-medium text-[#10241D] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#17232D] rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            Sign In
-          </Link>
-          <Link
-            to="/register"
-            className="px-4 py-2 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
-          >
-            Get Started
-          </Link>
+          {showConsoleCta ? (
+            <Link
+              to="/app"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
+            >
+              Open Console
+            </Link>
+          ) : (
+            <>
+              <Link
+                to="/login"
+                className="px-3.5 py-2 text-xs font-medium text-[#10241D] dark:text-[#F8FAFC] hover:bg-white dark:hover:bg-[#17232D] rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/register"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981]"
+              >
+                Get Started
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -90,20 +104,32 @@ export function PublicHeader() {
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <Link
-              to="/login"
-              onClick={() => setMobileOpen(false)}
-              className="flex-1 text-center py-2.5 text-xs font-medium text-[#10241D] dark:text-[#F8FAFC] border border-[#DDE7E3] dark:border-[#1D2B35] rounded-lg"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              onClick={() => setMobileOpen(false)}
-              className="flex-1 text-center py-2.5 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] rounded-lg"
-            >
-              Get Started
-            </Link>
+            {showConsoleCta ? (
+              <Link
+                to="/app"
+                onClick={() => setMobileOpen(false)}
+                className="flex-1 text-center py-2.5 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] rounded-lg"
+              >
+                Open Console
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex-1 text-center py-2.5 text-xs font-medium text-[#10241D] dark:text-[#F8FAFC] border border-[#DDE7E3] dark:border-[#1D2B35] rounded-lg"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/register"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex-1 text-center py-2.5 text-xs font-semibold text-white bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] rounded-lg"
+                >
+                  Get Started
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

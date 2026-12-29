@@ -16,6 +16,7 @@ class CookieJWTAuthentication(JWTAuthentication):
                 validated_token = self.get_validated_token(raw_token)
                 return self.get_user(validated_token), validated_token
             except (InvalidToken, TokenError) as exc:
-                raise InvalidToken("Given token not valid for any token type") from exc
+                if self.get_header(request) is None:
+                    raise InvalidToken("Given token not valid for any token type") from exc
 
         return super().authenticate(request)
