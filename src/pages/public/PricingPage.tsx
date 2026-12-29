@@ -24,7 +24,7 @@ export function PricingPage() {
             Plan limits & quota matrix
           </h1>
           <p className="mt-3 text-sm sm:text-base text-[#52645D] dark:text-[#94A3B8]">
-            PulseWatch AI enforces plan limits server-side inside Django. No payment gateway or simulated billing is active; Pro tier toggles are available only in development settings.
+            Website Pulse Check enforces plan limits server-side inside Django. No payment gateway or simulated billing is active; Pro tier toggles are available only in development settings.
           </p>
         </div>
 

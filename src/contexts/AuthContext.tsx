@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  IS_API_CONFIGURED,
   apiRequest,
   checkBackendHealth,
   clearFallbackAuthTokens,
@@ -84,14 +85,19 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
-  const [checkingHealth, setCheckingHealth] = useState(true);
+  const [checkingHealth, setCheckingHealth] = useState(IS_API_CONFIGURED);
   const [health, setHealth] = useState<BackendHealth>({ status: 'unavailable' });
   const [mode, setMode] = useState<'live' | 'preview'>('preview');
-  const [user, setUser] = useState<User | null>(null);
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [user, setUser] = useState<User | null>(IS_API_CONFIGURED ? null : DEMO_USER);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>(
+    IS_API_CONFIGURED ? [] : DEMO_WORKSPACES
+  );
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(
+    IS_API_CONFIGURED ? '' : DEMO_WORKSPACES[0].id
+  );
   const [sessionExpired, setSessionExpired] = useState(false);
   const hadSessionRef = useRef(false);
+  const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
 
   const clearSessionState = useCallback(
     (markExpired = false) => {
@@ -133,30 +139,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const bootstrap = useCallback(async () => {
     purgeLegacyTokenStorage();
-    setCheckingHealth(true);
-    const status = await checkBackendHealth();
-    setHealth(status);
-
-    if (status.status === 'ok' || status.status === 'degraded') {
-      setMode('live');
-      try {
-        // retryOnAuth=true allows a single refresh rotation if access cookie expired while refresh cookie is valid
-        const me = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/me/', {}, true);
-        applyAuthenticatedSession(me.user, me.workspaces);
-      } catch {
-        clearSessionState(false);
-      }
-    } else {
+    if (!IS_API_CONFIGURED) {
       setMode('preview');
       setUser(DEMO_USER);
       setWorkspaces(DEMO_WORKSPACES);
       setActiveWorkspaceId(DEMO_WORKSPACES[0].id);
       setSessionExpired(false);
+      setCheckingHealth(false);
+      return;
     }
-    setCheckingHealth(false);
+
+    if (bootstrapInFlightRef.current) {
+      return bootstrapInFlightRef.current;
+    }
+
+    const run = (async () => {
+      setCheckingHealth(true);
+      const status = await checkBackendHealth();
+      setHealth(status);
+
+      if (status.status === 'ok' || status.status === 'degraded') {
+        setMode('live');
+        try {
+          // retryOnAuth=true allows a single refresh rotation if access cookie expired while refresh cookie is valid
+          const me = await apiRequest<{ user: User; workspaces: Workspace[] }>('/api/v1/auth/me/', {}, true);
+          applyAuthenticatedSession(me.user, me.workspaces);
+        } catch {
+          clearSessionState(false);
+        }
+      } else {
+        setMode('preview');
+        setUser(DEMO_USER);
+        setWorkspaces(DEMO_WORKSPACES);
+        setActiveWorkspaceId(DEMO_WORKSPACES[0].id);
+        setSessionExpired(false);
+      }
+      setCheckingHealth(false);
+    })().finally(() => {
+      bootstrapInFlightRef.current = null;
+    });
+
+    bootstrapInFlightRef.current = run;
+    return run;
   }, [applyAuthenticatedSession, clearSessionState]);
 
   useEffect(() => {
+    if (!IS_API_CONFIGURED) return;
     void bootstrap();
   }, [bootstrap]);
 

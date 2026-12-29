@@ -149,7 +149,7 @@ export function PublicStatusView({
               </button>
             )}
             <span className="text-xs text-slate-500 whitespace-nowrap hidden sm:inline">
-              Powered by PulseWatch AI
+              Powered by Website Pulse Check
             </span>
           </div>
         </div>

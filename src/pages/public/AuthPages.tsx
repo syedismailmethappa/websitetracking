@@ -22,7 +22,7 @@ function AuthLayout({
       <aside className="hidden lg:flex lg:col-span-5 xl:col-span-6 flex-col justify-between bg-[#0B1218] border-r border-[#1D2B35] p-10 xl:p-14 text-[#F8FAFC]">
         <Link to="/" className="inline-flex items-center gap-2.5 text-base font-semibold tracking-tight w-fit">
           <BrandMark className="w-7 h-7" />
-          <span>PulseWatch AI</span>
+          <span>Website Pulse Check</span>
         </Link>
 
         <div className="space-y-8 max-w-lg">
@@ -64,14 +64,14 @@ function AuthLayout({
           </div>
         </div>
 
-        <p className="text-xs text-[#64748B]">© 2026 PulseWatch AI</p>
+        <p className="text-xs text-[#64748B]">© 2026 Website Pulse Check</p>
       </aside>
 
       {/* Right Clean Auth Form */}
       <main className="lg:col-span-7 xl:col-span-6 flex flex-col items-center justify-center px-5 py-12">
         <Link to="/" className="lg:hidden inline-flex items-center gap-2.5 text-base font-semibold mb-8">
           <BrandMark className="w-7 h-7" />
-          <span>PulseWatch AI</span>
+          <span>Website Pulse Check</span>
         </Link>
 
         <div className="w-full max-w-md rounded-xl border border-[#DDE7E3] dark:border-[#1D2B35] bg-white dark:bg-[#111A22] p-6 sm:p-8 shadow-sm">
@@ -81,7 +81,7 @@ function AuthLayout({
           {checkingHealth && IS_API_CONFIGURED && (
             <div className="mt-4 flex items-center gap-2 rounded-lg border border-[#DDE7E3] dark:border-[#1D2B35] bg-[#F4F7F6] dark:bg-[#0B1218] p-3 text-xs text-[#52645D] dark:text-[#94A3B8]">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-[#047857] dark:text-[#10B981]" aria-hidden="true" />
-              <span>Connecting to PulseWatch API...</span>
+              <span>Connecting to Website Pulse Check API...</span>
             </div>
           )}
 
@@ -295,7 +295,7 @@ export function RegisterPage() {
   };
 
   return (
-    <AuthLayout title="Create account" subtitle="Set up your PulseWatch AI monitoring workspace.">
+    <AuthLayout title="Create account" subtitle="Set up your Website Pulse Check workspace.">
       <form onSubmit={onSubmit} className="space-y-4">
         {error && (
           <div

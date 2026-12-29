@@ -141,7 +141,7 @@ function parseDrfErrorPayload(
   };
 }
 
-export async function checkBackendHealth(timeoutMs = 10000): Promise<BackendHealth> {
+export async function checkBackendHealth(timeoutMs = 3500): Promise<BackendHealth> {
   if (!IS_API_CONFIGURED) {
     return { status: 'unavailable' };
   }

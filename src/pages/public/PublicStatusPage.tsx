@@ -206,7 +206,7 @@ export function PublicStatusPage() {
             to="/"
             className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#047857] dark:bg-[#10B981] dark:text-[#04140F] hover:bg-[#065F46] dark:hover:bg-[#059669] text-white text-xs font-medium transition-colors"
           >
-            Back to PulseWatch AI
+            Back to Website Pulse Check
           </Link>
         </div>
       </div>

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#0B1218" />
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="#1D2B35" stroke-width="2.5" />
+  <!-- Globe meridians representing website URL -->
+  <circle cx="32" cy="32" r="20" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="2.5" />
+  <ellipse cx="32" cy="32" rx="10" ry="20" stroke="#38BDF8" stroke-opacity="0.32" stroke-width="2" />
+  <path d="M13 24H51" stroke="#38BDF8" stroke-opacity="0.25" stroke-width="1.8" />
+  <path d="M13 40H51" stroke="#38BDF8" stroke-opacity="0.25" stroke-width="1.8" />
+  <!-- Crisp heartbeat pulse line -->
+  <path
+    d="M11 33H20L24.5 22L31 44L36.5 27L40.5 33H53"
+    stroke="#10B981"
+    stroke-width="4.2"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="51" cy="33" r="3.2" fill="#38BDF8" />
+</svg>

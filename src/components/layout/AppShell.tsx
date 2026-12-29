@@ -224,7 +224,7 @@ export function AppShell() {
             <BrandMark className="w-7 h-7 shrink-0" />
             {!collapsed && (
               <span className="text-sm font-semibold tracking-tight truncate text-[#10241D] dark:text-[#F8FAFC]">
-                PulseWatch AI
+                Website Pulse Check
               </span>
             )}
           </Link>
@@ -315,7 +315,7 @@ export function AppShell() {
             <div className="h-14 px-4 flex items-center justify-between border-b border-[#DDE7E3] dark:border-[#1D2B35]">
               <Link to="/app" onClick={() => setMobileOpen(false)} className="flex items-center gap-2.5">
                 <BrandMark className="w-6 h-6" />
-                <span className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">PulseWatch AI</span>
+                <span className="text-sm font-semibold text-[#10241D] dark:text-[#F8FAFC]">Website Pulse Check</span>
               </Link>
               <button
                 type="button"
